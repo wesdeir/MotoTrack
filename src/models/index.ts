@@ -31,6 +31,14 @@ export const CATEGORY_LIST: { value: MaintenanceCategory; label: string }[] = (
   Object.keys(CATEGORY_LABELS) as MaintenanceCategory[]
 ).map((value) => ({ value, label: CATEGORY_LABELS[value] }));
 
+export type ExpenseType = 'maintenance' | 'repair' | 'mod';
+
+export const EXPENSE_TYPES: { value: ExpenseType; label: string }[] = [
+  { value: 'maintenance', label: 'Maintenance' },
+  { value: 'repair', label: 'Repair' },
+  { value: 'mod', label: 'Mod' },
+];
+
 export interface PartUsed {
   name: string;
   partNumber?: string;
@@ -47,28 +55,23 @@ export interface Vehicle {
   engine?: string;
   vin?: string;
   currentOdometer: number;
-  /** OEM fuel-tank capacity in litres. Auto-populated from EPA after VIN decode
-   *  where available; user-editable. Optional — older / niche vehicles may not
-   *  appear in EPA's database. */
+  /** Optional manual baseline odometer (keeps inline manual odometer bumps from reverting). */
+  manualOdometer?: number;
+  /** OEM fuel-tank capacity in litres. Auto-populated from EPA after VIN decode where available. */
   tankSizeLitres?: number;
   units: 'km' | 'miles';
   fuelUnits: 'litres' | 'gallons';
   currency: 'CAD' | 'USD';
   createdAt: Date;
   updatedAt: Date;
-  /** Highest odometer milestone that's been celebrated. Crossings past this
-   *  trigger a full-screen celebration. Initialized to currentOdometer on
-   *  first detection so existing high-mileage vehicles don't blast on upgrade. */
-  lastCelebratedOdometer?: number;
-  /** Last calendar year for which the vehicle's anniversary celebration fired.
-   *  Stops the modal from re-firing for the same anniversary on every reload. */
-  lastAnniversaryCelebrated?: number;
+  deletedAt?: Date;
 }
 
 export interface MaintenanceRecord {
   id: string;
   vehicleId: string;
   category: MaintenanceCategory;
+  expenseType?: ExpenseType;
   title: string;
   date: Date;
   odometer: number;
@@ -81,10 +84,12 @@ export interface MaintenanceRecord {
   shop?: string;
   receiptImage?: string;
   receiptFileName?: string;
+  /** Legacy fields kept optional for v1.4 import compatibility. */
   nextDueKm?: number;
   nextDueDate?: Date;
   createdAt: Date;
   updatedAt: Date;
+  deletedAt?: Date;
 }
 
 export type FuelGrade = 'regular' | 'mid-grade' | 'premium' | 'diesel' | 'e85';
@@ -107,19 +112,26 @@ export interface FuelRecord {
   pricePerLitre?: number;
   fuelGrade?: FuelGrade;
   fullTank: boolean;
+  /** True when the user forgot to log a previous fill-up; breaks the economy chain cleanly. */
+  missedPreviousFill?: boolean;
   notes?: string;
   // Computed by enrichFuelRecords() — not stored in DB
   kmTravelled?: number;
   lPer100km?: number;
   kmPerL?: number;
   costPerKm?: number;
+  /** Litres consumed across the full-tank interval (used for weighted average economy). */
+  intervalLitres?: number;
+  /** Total cost across the full-tank interval (includes partial fills in between). */
+  intervalCost?: number;
   createdAt: Date;
   updatedAt: Date;
+  deletedAt?: Date;
 }
 
-export type ReminderMode = 'km' | 'months' | 'date';
+export type ReminderMode = 'km' | 'months' | 'both' | 'date';
 
-export type ReminderStatus = 'ok' | 'due-soon' | 'due-now' | 'overdue';
+export type ReminderStatus = 'needs-baseline' | 'ok' | 'due-soon' | 'due-now' | 'overdue';
 
 export interface Reminder {
   id: string;
@@ -136,6 +148,7 @@ export interface Reminder {
   notes?: string;
   createdAt: Date;
   updatedAt: Date;
+  deletedAt?: Date;
 }
 
 export interface VehicleDocument {
@@ -148,6 +161,7 @@ export interface VehicleDocument {
   expiresAt?: Date;
   createdAt: Date;
   updatedAt: Date;
+  deletedAt?: Date;
 }
 
 export interface ReminderWithStatus extends Reminder {
@@ -156,27 +170,41 @@ export interface ReminderWithStatus extends Reminder {
   daysUntilDue?: number;
   estimatedDueDate?: Date;
   progressPercent?: number;
+  /** Which constraint triggered urgency when mode === 'both'. */
+  limitingFactor?: 'km' | 'months';
 }
 
-export interface HealthScoreSnapshot {
-  id: string;             // crypto.randomUUID()
+export type TireSeason = 'summer' | 'winter' | 'all-season';
+
+export const TIRE_SEASONS: { value: TireSeason; label: string }[] = [
+  { value: 'summer', label: 'Summer' },
+  { value: 'winter', label: 'Winter' },
+  { value: 'all-season', label: 'All-Season' },
+];
+
+export interface TireSet {
+  id: string;
   vehicleId: string;
-  /** YYYY-MM-DD — one snapshot per vehicle per day. */
-  date: string;
-  /** 0..100 score at the time of snapshot. */
-  score: number;
+  name: string;
+  season: TireSeason;
+  size?: string;
+  mounted: boolean;
+  mountedAtOdometer?: number;
+  /** Total km driven prior to the current mount stint. */
+  accumulatedKm: number;
+  treadMm?: number;
+  notes?: string;
   createdAt: Date;
+  updatedAt: Date;
+  deletedAt?: Date;
 }
 
-export interface UnlockedAchievement {
-  id: string;                // crypto.randomUUID()
-  achievementId: string;     // matches an entry in ACHIEVEMENTS
-  vehicleId: string;         // achievements are per-vehicle
-  unlockedAt: Date;
-  /** True until the user has seen the celebration. Used to show "new" indicators. */
-  seen: boolean;
-  /** True when the user has pinned this badge to the Dashboard showcase. */
-  pinned?: boolean;
-  /** When the user pinned the badge — used to order showcase + evict oldest at the cap. */
-  pinnedAt?: Date;
+export interface RecallAck {
+  id: string;
+  vehicleId: string;
+  campaignNumber: string;
+  resolvedAt: Date;
+  createdAt: Date;
+  updatedAt: Date;
+  deletedAt?: Date;
 }

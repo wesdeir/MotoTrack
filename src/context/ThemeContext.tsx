@@ -9,17 +9,24 @@ interface ThemeContextValue {
 }
 
 const ThemeContext = createContext<ThemeContextValue>({
-  theme: 'system',
-  resolvedTheme: 'light',
+  theme: 'dark',
+  resolvedTheme: 'dark',
   setTheme: () => {},
 });
 
+const VALID_THEMES = new Set<Theme>(['light', 'dark', 'system']);
+
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
   const [theme, setThemeState] = useState<Theme>(() => {
-    return (localStorage.getItem('theme') as Theme) ?? 'system';
+    try {
+      const stored = localStorage.getItem('theme') as Theme | null;
+      return stored && VALID_THEMES.has(stored) ? stored : 'dark';
+    } catch {
+      return 'dark';
+    }
   });
 
-  const [resolvedTheme, setResolvedTheme] = useState<'light' | 'dark'>('light');
+  const [resolvedTheme, setResolvedTheme] = useState<'light' | 'dark'>('dark');
 
   useEffect(() => {
     const mq = window.matchMedia('(prefers-color-scheme: dark)');
@@ -27,7 +34,11 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     const apply = (t: Theme) => {
       const resolved = t === 'system' ? (mq.matches ? 'dark' : 'light') : t;
       setResolvedTheme(resolved);
-      document.documentElement.classList.toggle('dark', resolved === 'dark');
+      if (!document.documentElement.classList.contains('car-mode')) {
+        document.documentElement.classList.toggle('dark', resolved === 'dark');
+      } else {
+        document.documentElement.classList.add('dark');
+      }
     };
 
     apply(theme);
@@ -40,7 +51,8 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
   }, [theme]);
 
   const setTheme = useCallback((t: Theme) => {
-    localStorage.setItem('theme', t);
+    if (!VALID_THEMES.has(t)) return;
+    try { localStorage.setItem('theme', t); } catch { /* best-effort */ }
     setThemeState(t);
   }, []);
 
@@ -49,11 +61,7 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     [theme, resolvedTheme, setTheme],
   );
 
-  return (
-    <ThemeContext.Provider value={value}>
-      {children}
-    </ThemeContext.Provider>
-  );
+  return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;
 }
 
 export const useTheme = () => useContext(ThemeContext);

@@ -3,81 +3,99 @@ import {
   BarChart, Bar, LineChart, Line, XAxis, YAxis,
   CartesianGrid, Tooltip, Legend, ResponsiveContainer,
 } from 'recharts';
-// recharts is large (~280KB) but only used here; it will be in its own chunk once
-// App.tsx lazy-loads this page via React.lazy()
-import { useVehicle } from '../hooks/useVehicle';
-import { useMaintenance } from '../hooks/useMaintenance';
-import { useFuel } from '../hooks/useFuel';
+import { subDays, startOfYear } from 'date-fns';
+import { BarChart2, Download, FileText } from 'lucide-react';
+import { useGarage } from '../context/GarageContext';
 import { useTheme } from '../context/ThemeContext';
+import { useColorTheme } from '../context/ColorThemeContext';
+import { useVehicleFormatters } from '../hooks/useVehicleFormatters';
 import {
-  calculateTotalMaintenanceSpend,
   calculateSpendByCategory,
-  getMostExpensiveRepair,
-  getLastServiceByCategory,
   getMonthlyMaintenanceSpend,
 } from '../utils/maintenanceCalc';
 import {
   calculateAverageFuelEconomy,
   calculateTotalFuelSpend,
   getFuelEconomyByMonth,
+  getFuelPriceTrend,
   getMonthlyFuelSpend,
   detectEconomyAnomalies,
 } from '../utils/fuelCalc';
-import { calculateCostPerKm } from '../utils/costOfOwnership';
+import { calculateCostBreakdown } from '../utils/costOfOwnership';
 import {
-  formatCurrency,
-  formatDate,
-  formatOdometer,
   formatMonthLabel,
   formatMonthLong,
+  GAL_TO_L,
 } from '../utils/formatters';
+import { exportServiceHistoryPDF } from '../utils/pdfExport';
+import { exportFuelCsv, exportMaintenanceCsv } from '../utils/csvExport';
 import PageHeader from '../components/ui/PageHeader';
 import StatCard from '../components/ui/StatCard';
 import Card from '../components/ui/Card';
+import Button from '../components/ui/Button';
 import EmptyState from '../components/ui/EmptyState';
 import Modal from '../components/ui/Modal';
-import { BarChart2 } from 'lucide-react';
-import { useTutorialHighlight } from '../hooks/useTutorialHighlight';
 
+type TimeRange = '90d' | 'ytd' | '12m' | 'all';
 type BreakdownType = 'maintenance' | 'fuel' | 'economy' | 'total';
 
-export default function ReportsPage() {
-  const { vehicle } = useVehicle();
-  const { records: maintenance } = useMaintenance(vehicle?.id);
-  const { records: fuel } = useFuel(vehicle?.id);
-  const { resolvedTheme } = useTheme();
-  const dark = resolvedTheme === 'dark';
-  const hlStats = useTutorialHighlight('reports-stats');
+const RANGE_OPTIONS: { value: TimeRange; label: string }[] = [
+  { value: '90d', label: '90D' },
+  { value: 'ytd', label: 'YTD' },
+  { value: '12m', label: '12M' },
+  { value: 'all', label: 'All' },
+];
 
-  const totalMaint = useMemo(() => calculateTotalMaintenanceSpend(maintenance), [maintenance]);
-  const totalFuel = useMemo(() => calculateTotalFuelSpend(fuel), [fuel]);
-  const avgEconomy = useMemo(() => calculateAverageFuelEconomy(fuel), [fuel]);
-  const costPerKm = useMemo(
-    () => vehicle ? calculateCostPerKm(maintenance, fuel, vehicle.currentOdometer) : null,
+export default function ReportsPage() {
+  const { vehicle, maintenance: allMaint, fuel: allFuel, tireSets } = useGarage();
+  const { resolvedTheme } = useTheme();
+  const { accentHex } = useColorTheme();
+  const fmt = useVehicleFormatters(vehicle);
+  const dark = resolvedTheme === 'dark';
+
+  const [range, setRange] = useState<TimeRange>('all');
+  const [breakdownType, setBreakdownType] = useState<BreakdownType | null>(null);
+
+  const cutoff = useMemo(() => {
+    const now = new Date();
+    if (range === '90d') return subDays(now, 90).getTime();
+    if (range === 'ytd') return startOfYear(now).getTime();
+    if (range === '12m') return subDays(now, 365).getTime();
+    return 0;
+  }, [range]);
+
+  const maintenance = useMemo(
+    () => (cutoff ? allMaint.filter((r) => new Date(r.date).getTime() >= cutoff) : allMaint),
+    [allMaint, cutoff],
+  );
+  const fuel = useMemo(
+    () => (cutoff ? allFuel.filter((r) => new Date(r.date).getTime() >= cutoff) : allFuel),
+    [allFuel, cutoff],
+  );
+
+  const breakdown = useMemo(
+    () => (vehicle ? calculateCostBreakdown(maintenance, fuel, vehicle.currentOdometer) : null),
     [maintenance, fuel, vehicle],
   );
+  const totalFuel = useMemo(() => calculateTotalFuelSpend(fuel), [fuel]);
+  const avgEconomy = useMemo(() => calculateAverageFuelEconomy(fuel), [fuel]);
   const anomalyIds = useMemo(() => detectEconomyAnomalies(fuel), [fuel]);
   const recentAnomalyCount = useMemo(
     () => fuel.slice(0, 5).filter((r) => anomalyIds.has(r.id)).length,
     [fuel, anomalyIds],
   );
-  const mostExpensive = useMemo(() => getMostExpensiveRepair(maintenance), [maintenance]);
-  const lastOilChange = useMemo(() => getLastServiceByCategory(maintenance, 'oil-change'), [maintenance]);
-  const spendByCategory = useMemo(() => calculateSpendByCategory(maintenance), [maintenance]);
+  const spendByCategory = useMemo(
+    () => calculateSpendByCategory(maintenance.filter((r) => r.expenseType !== 'mod')),
+    [maintenance],
+  );
 
-  // Shared monthly aggregations — computed once, reused by both chart and breakdown modal
-  const maintMonthly = useMemo(() => getMonthlyMaintenanceSpend(maintenance), [maintenance]);
+  const maintMonthly = useMemo(
+    () => getMonthlyMaintenanceSpend(maintenance.filter((r) => r.expenseType !== 'mod')),
+    [maintenance],
+  );
   const fuelMonthly = useMemo(() => getMonthlyFuelSpend(fuel), [fuel]);
   const fuelEconomyMonthly = useMemo(() => getFuelEconomyByMonth(fuel), [fuel]);
-
-  const fuelEconomyData = useMemo(
-    () =>
-      fuelEconomyMonthly.map((m) => ({
-        month: formatMonthLabel(m.month),
-        'L/100km': parseFloat(m.lPer100km.toFixed(2)),
-      })),
-    [fuelEconomyMonthly],
-  );
+  const fuelPriceMonthly = useMemo(() => getFuelPriceTrend(fuel), [fuel]);
 
   const monthlyData = useMemo(() => {
     const allMonths = Array.from(
@@ -85,247 +103,278 @@ export default function ReportsPage() {
     ).sort();
     return allMonths.slice(-12).map((month) => ({
       month: formatMonthLabel(month),
-      Maintenance: parseFloat((maintMonthly.find((m) => m.month === month)?.spend ?? 0).toFixed(2)),
+      Maint: parseFloat((maintMonthly.find((m) => m.month === month)?.spend ?? 0).toFixed(2)),
       Fuel: parseFloat((fuelMonthly.find((f) => f.month === month)?.spend ?? 0).toFixed(2)),
     }));
   }, [maintMonthly, fuelMonthly]);
 
-  const [breakdownType, setBreakdownType] = useState<BreakdownType | null>(null);
+  const fuelEconomyData = useMemo(
+    () =>
+      fuelEconomyMonthly.slice(-12).map((m) => ({
+        month: formatMonthLabel(m.month),
+        value: parseFloat(fmt.toDisplayEco(m.lPer100km).toFixed(2)),
+      })),
+    [fuelEconomyMonthly, fmt],
+  );
+
+  const fuelPriceData = useMemo(
+    () =>
+      fuelPriceMonthly.slice(-12).map((m) => ({
+        month: formatMonthLabel(m.month),
+        price: parseFloat(
+          (fmt.fuelUnits === 'gallons' ? m.avgPricePerLitre * GAL_TO_L : m.avgPricePerLitre).toFixed(3),
+        ),
+      })),
+    [fuelPriceMonthly, fmt.fuelUnits],
+  );
 
   const breakdownData = useMemo(() => {
     if (!breakdownType) return null;
-
     if (breakdownType === 'maintenance') {
       return {
-        title: 'Maintenance by Month',
-        rows: [...maintMonthly]
-          .reverse()
-          .map((m) => ({ label: formatMonthLong(m.month), value: formatCurrency(m.spend) })),
+        title: 'Maintenance & Repairs by Month',
+        rows: [...maintMonthly].reverse().map((m) => ({ label: formatMonthLong(m.month), value: fmt.formatMoney(m.spend) })),
       };
     }
     if (breakdownType === 'fuel') {
       return {
         title: 'Fuel Spend by Month',
-        rows: [...fuelMonthly]
-          .reverse()
-          .map((m) => ({ label: formatMonthLong(m.month), value: formatCurrency(m.spend) })),
+        rows: [...fuelMonthly].reverse().map((m) => ({ label: formatMonthLong(m.month), value: fmt.formatMoney(m.spend) })),
       };
     }
     if (breakdownType === 'economy') {
       return {
         title: 'Fuel Economy by Month',
-        rows: [...fuelEconomyMonthly]
-          .reverse()
-          .map((m) => ({ label: formatMonthLong(m.month), value: `${m.lPer100km.toFixed(1)} L/100km` })),
+        rows: [...fuelEconomyMonthly].reverse().map((m) => ({
+          label: formatMonthLong(m.month),
+          value: fmt.formatEco(m.lPer100km),
+        })),
       };
     }
-    // total
     const mMap = Object.fromEntries(maintMonthly.map((m) => [m.month, m.spend]));
     const fMap = Object.fromEntries(fuelMonthly.map((f) => [f.month, f.spend]));
     const months = [...new Set([...Object.keys(mMap), ...Object.keys(fMap)])].sort((a, b) =>
       b.localeCompare(a),
     );
     return {
-      title: 'Total Spend by Month',
+      title: 'Total Operating Spend by Month',
       rows: months.map((month) => ({
         label: formatMonthLong(month),
-        value: formatCurrency((mMap[month] ?? 0) + (fMap[month] ?? 0)),
+        value: fmt.formatMoney((mMap[month] ?? 0) + (fMap[month] ?? 0)),
       })),
     };
-  }, [breakdownType, maintMonthly, fuelMonthly, fuelEconomyMonthly]);
+  }, [breakdownType, maintMonthly, fuelMonthly, fuelEconomyMonthly, fmt]);
 
-  const textColor = dark ? '#98989F' : '#6C6C70';
-  const gridColor = dark ? '#3A3A3C' : '#E5E5EA';
+  const textColor = dark ? '#a8a29e' : '#57534e';
+  const gridColor = dark ? '#2a1e14' : '#e7e5e4';
+  const tooltipStyle = useMemo(
+    () => ({
+      backgroundColor: dark ? '#120e0a' : '#fff',
+      border: `1px solid ${dark ? '#3a2b1d' : '#d6d3d1'}`,
+      color: dark ? '#fef3c7' : '#1c1917',
+      borderRadius: '10px',
+      fontSize: '12px',
+    }),
+    [dark],
+  );
 
-  const tooltipStyle = useMemo(() => ({
-    backgroundColor: dark ? '#1C1C1E' : '#fff',
-    border: `1px solid ${dark ? '#3A3A3C' : '#E5E5EA'}`,
-    color: dark ? '#fff' : '#000',
-    borderRadius: '12px',
-    fontSize: '13px',
-  }), [dark]);
-
-  if (maintenance.length === 0 && fuel.length === 0) {
+  if (allMaint.length === 0 && allFuel.length === 0) {
     return (
       <div className="flex flex-col h-full">
         <PageHeader title="Reports" />
         <EmptyState
           icon={BarChart2}
           title="No data yet"
-          description="Add maintenance records and fuel fill-ups to see your stats here."
+          description="Add maintenance records and fuel fill-ups to see analytics."
         />
       </div>
     );
   }
 
-  return (
-    <div className="flex flex-col overflow-hidden" style={{ height: '100%' }}>
-      <PageHeader title="Reports" subtitle="Lifetime statistics" />
+  const maxCatTotal = spendByCategory[0]?.total ?? 0;
 
-      <div className="flex-1 overflow-y-auto scroll-area px-4 pb-6 space-y-5">
-        <div className={`grid grid-cols-2 gap-3 rounded-2xl ${hlStats}`}>
+  return (
+    <div className="flex flex-col h-full overflow-hidden">
+      <PageHeader
+        title="Reports"
+        subtitle="Operating cost & economy"
+        action={
+          vehicle ? (
+            <div className="flex items-center gap-1.5">
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => void exportServiceHistoryPDF(vehicle, allMaint, tireSets)}
+              >
+                <FileText size={14} className="mr-1" /> PDF
+              </Button>
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => {
+                  exportMaintenanceCsv(vehicle, allMaint);
+                  exportFuelCsv(vehicle, allFuel);
+                }}
+              >
+                <Download size={14} className="mr-1" /> CSV
+              </Button>
+            </div>
+          ) : null
+        }
+      />
+
+      <div className="px-4 py-2 flex gap-1.5 flex-shrink-0">
+        {RANGE_OPTIONS.map((opt) => (
+          <button
+            key={opt.value}
+            type="button"
+            onClick={() => setRange(opt.value)}
+            className={`px-3.5 py-1.5 rounded-lg text-xs font-mono font-bold border ${
+              range === opt.value
+                ? 'bg-ios-blue text-[#140d06] border-ios-blue'
+                : 'bg-white dark:bg-[#120e0a] border-stone-200 dark:border-[#302317] text-stone-500'
+            }`}
+          >
+            {opt.label}
+          </button>
+        ))}
+      </div>
+
+      <div className="flex-1 overflow-y-auto scroll-area px-4 pb-6 space-y-4">
+        {/* Balanced 6-card grid (2x3 mobile, 3x2 desktop/car) */}
+        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
           <StatCard
-            label="Maintenance"
-            value={formatCurrency(totalMaint)}
-            subValue="all time"
-            accent="blue"
+            label="Maint. + Repairs"
+            value={fmt.formatMoney(breakdown?.maintenanceTotal ?? 0)}
+            subValue="tap for months"
+            accent="orange"
             onClick={() => setBreakdownType('maintenance')}
           />
           <StatCard
             label="Fuel"
-            value={formatCurrency(totalFuel)}
-            subValue="all time"
+            value={fmt.formatMoney(totalFuel)}
+            subValue="tap for months"
             accent="green"
             onClick={() => setBreakdownType('fuel')}
           />
           <StatCard
-            label="Avg Economy"
-            value={avgEconomy != null ? `${avgEconomy.toFixed(1)} L/100` : '—'}
+            label="Mods / Upgrades"
+            value={fmt.formatMoney(breakdown?.modsTotal ?? 0)}
+            subValue="separate from maint."
+            accent="blue"
+          />
+          <StatCard
+            label="Weighted Econ"
+            value={avgEconomy != null ? fmt.formatEco(avgEconomy) : '—'}
+            subValue="tap for months"
             accent="blue"
             onClick={() => setBreakdownType('economy')}
           />
           <StatCard
-            label="Total Spent"
-            value={formatCurrency(totalMaint + totalFuel)}
-            subValue="maintenance + fuel"
+            label="Operating / km"
+            value={breakdown?.operatingCostPerKm != null ? fmt.formatMoney(breakdown.operatingCostPerKm) : '—'}
+            subValue={breakdown?.kmDriven ? `${Math.round(breakdown.kmDriven).toLocaleString()} km` : 'need 2+ logs'}
+            accent="blue"
+          />
+          <StatCard
+            label="Total Operating"
+            value={fmt.formatMoney((breakdown?.maintenanceTotal ?? 0) + totalFuel)}
+            subValue="tap for months"
             accent="orange"
             onClick={() => setBreakdownType('total')}
           />
-          <StatCard
-            label="Cost / km"
-            value={costPerKm != null ? formatCurrency(costPerKm) : '—'}
-            subValue={costPerKm != null ? 'all costs included' : 'need 2+ fill-ups'}
-            accent="blue"
-          />
         </div>
 
-        {/* Fuel efficiency insight */}
         {recentAnomalyCount > 0 && fuel.length >= 5 && (
-          <Card>
-            <p className="text-[11px] font-semibold text-ios-orange uppercase tracking-wide mb-1">
-              Fuel Efficiency Notice
+          <Card className="border-l-4 border-l-ios-orange">
+            <p className="text-[10px] font-mono font-bold text-ios-orange uppercase tracking-wide mb-0.5">
+              Fuel Economy Notice
             </p>
-            <p className="text-[15px] font-semibold text-black dark:text-white">
-              {recentAnomalyCount === 1 ? '1 recent fill-up' : `${recentAnomalyCount} recent fill-ups`} above average
-            </p>
-            <p className="text-xs text-ios-gray dark:text-gray-400 mt-1">
-              Higher than normal fuel consumption detected. Check tire pressure, air filter, or driving patterns.
+            <p className="text-sm font-semibold text-stone-900 dark:text-amber-50">
+              {recentAnomalyCount} recent fill-up{recentAnomalyCount === 1 ? '' : 's'} 15%+ higher than trailing average
             </p>
           </Card>
         )}
 
-        {/* Highlight cards */}
-        {mostExpensive && (
-          <Card>
-            <p className="text-[11px] font-semibold text-ios-gray dark:text-gray-400 uppercase tracking-wide mb-1">
-              Most Expensive Repair
-            </p>
-            <p className="text-[15px] font-semibold text-black dark:text-white">
-              {mostExpensive.title}
-            </p>
-            <p className="text-2xl font-bold text-ios-red mt-0.5">
-              {formatCurrency(mostExpensive.totalCost)}
-            </p>
-            <p className="text-xs text-ios-gray dark:text-gray-400 mt-1">
-              {formatDate(mostExpensive.date)} · {formatOdometer(mostExpensive.odometer)}
-            </p>
-          </Card>
-        )}
-
-        {lastOilChange && (
-          <Card>
-            <p className="text-[11px] font-semibold text-ios-gray dark:text-gray-400 uppercase tracking-wide mb-1">
-              Last Oil Change
-            </p>
-            <p className="text-[15px] font-semibold text-black dark:text-white">
-              {formatDate(lastOilChange.date)} · {formatOdometer(lastOilChange.odometer)}
-            </p>
-            {lastOilChange.nextDueKm && (
-              <p className="text-sm text-ios-blue mt-1">
-                Next due: {formatOdometer(lastOilChange.nextDueKm)}
-              </p>
-            )}
-          </Card>
-        )}
-
-        {/* Monthly spend chart */}
         {monthlyData.length > 0 && (
           <Card>
-            <p className="text-[15px] font-bold text-black dark:text-white mb-4">
-              Monthly Spend
+            <p className="text-xs font-mono font-bold uppercase tracking-wider text-stone-600 dark:text-stone-400 mb-3">
+              Monthly Operating Spend
             </p>
-            <ResponsiveContainer width="100%" height={200}>
-              <BarChart data={monthlyData} margin={{ top: 0, right: 0, left: -20, bottom: 0 }}>
+            <ResponsiveContainer width="100%" height={190}>
+              <BarChart data={monthlyData} margin={{ top: 10, right: 12, left: -12, bottom: 2 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke={gridColor} vertical={false} />
                 <XAxis dataKey="month" tick={{ fill: textColor, fontSize: 10 }} axisLine={false} tickLine={false} />
-                <YAxis tick={{ fill: textColor, fontSize: 10 }} axisLine={false} tickLine={false} />
-                <Tooltip
-                  contentStyle={tooltipStyle}
-                  formatter={(v: number) => formatCurrency(v)}
-                  cursor={{ fill: dark ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.04)' }}
-                />
-                <Legend
-                  wrapperStyle={{ fontSize: '12px', color: textColor }}
-                />
-                <Bar dataKey="Maintenance" stackId="a" fill="#007AFF" />
-                <Bar dataKey="Fuel" stackId="a" fill="#34C759" radius={[4, 4, 0, 0]} />
+                <YAxis tick={{ fill: textColor, fontSize: 10 }} axisLine={false} tickLine={false} domain={[0, (dataMax: number) => Math.ceil(Math.max(10, dataMax) * 1.18)]} />
+                <Tooltip contentStyle={tooltipStyle} formatter={(v: number) => fmt.formatMoney(v)} />
+                <Legend wrapperStyle={{ fontSize: '11px', color: textColor }} />
+                <Bar dataKey="Maint" stackId="a" fill={accentHex} isAnimationActive={false} />
+                <Bar dataKey="Fuel" stackId="a" fill="#34d399" radius={[4, 4, 0, 0]} isAnimationActive={false} />
               </BarChart>
             </ResponsiveContainer>
           </Card>
         )}
 
-        {/* Fuel economy trend */}
-        {fuelEconomyData.length > 1 && (
-          <Card>
-            <p className="text-[15px] font-bold text-black dark:text-white mb-4">
-              Fuel Economy Trend
-            </p>
-            <ResponsiveContainer width="100%" height={180}>
-              <LineChart data={fuelEconomyData} margin={{ top: 4, right: 0, left: -20, bottom: 0 }}>
-                <CartesianGrid strokeDasharray="3 3" stroke={gridColor} vertical={false} />
-                <XAxis dataKey="month" tick={{ fill: textColor, fontSize: 10 }} axisLine={false} tickLine={false} />
-                <YAxis tick={{ fill: textColor, fontSize: 10 }} axisLine={false} tickLine={false} unit="L" />
-                <Tooltip
-                  contentStyle={tooltipStyle}
-                  formatter={(v: number) => [`${v.toFixed(1)} L/100km`, 'Economy']}
-                  cursor={{ stroke: dark ? '#555' : '#ccc' }}
-                />
-                <Line
-                  type="monotone"
-                  dataKey="L/100km"
-                  stroke="#007AFF"
-                  strokeWidth={2.5}
-                  dot={{ fill: '#007AFF', r: 3 }}
-                  activeDot={{ r: 5 }}
-                />
-              </LineChart>
-            </ResponsiveContainer>
-          </Card>
-        )}
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {fuelEconomyData.length > 1 && (
+            <Card>
+              <p className="text-xs font-mono font-bold uppercase tracking-wider text-stone-600 dark:text-stone-400 mb-3">
+                Fuel Economy ({fmt.economyUnit})
+              </p>
+              <ResponsiveContainer width="100%" height={180}>
+                <LineChart data={fuelEconomyData} margin={{ top: 10, right: 18, left: -10, bottom: 6 }}>
+                  <CartesianGrid strokeDasharray="3 3" stroke={gridColor} vertical={false} />
+                  <XAxis dataKey="month" tick={{ fill: textColor, fontSize: 10 }} axisLine={false} tickLine={false} padding={{ left: 10, right: 10 }} />
+                  <YAxis tick={{ fill: textColor, fontSize: 10 }} axisLine={false} tickLine={false} domain={[(dataMin: number) => Math.max(0, Number((dataMin - 0.5).toFixed(1))), (dataMax: number) => Number((dataMax + 0.5).toFixed(1))]} />
+                  <Tooltip
+                    contentStyle={tooltipStyle}
+                    formatter={(v: number) => [`${v.toFixed(1)} ${fmt.economyUnit}`, 'Economy']}
+                  />
+                  <Line type="monotone" dataKey="value" stroke={accentHex} strokeWidth={2.5} dot={{ fill: accentHex, r: 4 }} isAnimationActive={false} />
+                </LineChart>
+              </ResponsiveContainer>
+            </Card>
+          )}
 
-        {/* Spend by category */}
+          {fuelPriceData.length > 1 && (
+            <Card>
+              <p className="text-xs font-mono font-bold uppercase tracking-wider text-stone-600 dark:text-stone-400 mb-3">
+                Fuel Price Trend ({fmt.priceUnit})
+              </p>
+              <ResponsiveContainer width="100%" height={180}>
+                <LineChart data={fuelPriceData} margin={{ top: 10, right: 18, left: -6, bottom: 6 }}>
+                  <CartesianGrid strokeDasharray="3 3" stroke={gridColor} vertical={false} />
+                  <XAxis dataKey="month" tick={{ fill: textColor, fontSize: 10 }} axisLine={false} tickLine={false} padding={{ left: 10, right: 10 }} />
+                  <YAxis tick={{ fill: textColor, fontSize: 10 }} axisLine={false} tickLine={false} domain={[(dataMin: number) => Number((dataMin - 0.03).toFixed(2)), (dataMax: number) => Number((dataMax + 0.03).toFixed(2))]} />
+                  <Tooltip
+                    contentStyle={tooltipStyle}
+                    formatter={(v: number) => [`$${v.toFixed(3)}`, fmt.priceUnit]}
+                  />
+                  <Line type="monotone" dataKey="price" stroke="#34d399" strokeWidth={2.5} dot={{ fill: '#34d399', r: 4 }} isAnimationActive={false} />
+                </LineChart>
+              </ResponsiveContainer>
+            </Card>
+          )}
+        </div>
+
         {spendByCategory.length > 0 && (
           <Card>
-            <p className="text-[15px] font-bold text-black dark:text-white mb-4">
+            <p className="text-xs font-mono font-bold uppercase tracking-wider text-stone-600 dark:text-stone-400 mb-3">
               Spend by Category
             </p>
-            <div className="space-y-3">
+            <div className="space-y-2.5">
               {spendByCategory.map(({ category, label, total }) => {
-                const max = spendByCategory[0].total;
-                const pct = (total / max) * 100;
+                const pct = maxCatTotal > 0 ? Math.min(100, (total / maxCatTotal) * 100) : 0;
                 return (
                   <div key={category}>
                     <div className="flex items-center justify-between mb-1">
-                      <span className="text-sm text-black dark:text-white">{label}</span>
-                      <span className="text-sm font-semibold text-black dark:text-white">
-                        {formatCurrency(total)}
+                      <span className="text-xs font-medium text-stone-800 dark:text-amber-50">{label}</span>
+                      <span className="text-xs font-mono font-bold text-stone-900 dark:text-s2k-bright tabular-nums">
+                        {fmt.formatMoney(total)}
                       </span>
                     </div>
                     <div className="progress-bar">
-                      <div
-                        className="progress-fill bg-ios-blue"
-                        style={{ width: `${pct}%` }}
-                      />
+                      <div className="progress-fill bg-ios-blue" style={{ width: `${pct}%` }} />
                     </div>
                   </div>
                 );
@@ -335,24 +384,21 @@ export default function ReportsPage() {
         )}
       </div>
 
-      {/* Monthly breakdown modal */}
       {breakdownData && (
         <Modal
           isOpen={breakdownType !== null}
           onClose={() => setBreakdownType(null)}
           title={breakdownData.title}
         >
-          <div className="px-5 py-2 pb-6">
+          <div className="p-4">
             {breakdownData.rows.length === 0 ? (
-              <p className="text-sm text-ios-gray dark:text-gray-400 text-center py-10">
-                No data yet
-              </p>
+              <p className="text-sm text-stone-500 text-center py-8">No data yet</p>
             ) : (
-              <div className="divide-y divide-gray-100 dark:divide-white/[0.08]">
+              <div className="divide-y divide-stone-200 dark:divide-[#2a1f16]">
                 {breakdownData.rows.map((row) => (
-                  <div key={row.label} className="flex items-center justify-between py-3">
-                    <span className="text-[15px] text-black dark:text-white">{row.label}</span>
-                    <span className="text-[15px] font-semibold text-black dark:text-white">
+                  <div key={row.label} className="flex items-center justify-between py-2.5">
+                    <span className="text-sm text-stone-800 dark:text-amber-50">{row.label}</span>
+                    <span className="text-sm font-mono font-bold text-stone-900 dark:text-s2k-bright tabular-nums">
                       {row.value}
                     </span>
                   </div>

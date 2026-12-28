@@ -2,6 +2,7 @@ import { FileText, PencilLine } from 'lucide-react';
 import { differenceInDays } from 'date-fns';
 import type { VehicleDocument } from '../../models';
 import { formatDate } from '../../utils/formatters';
+import { isSafeImageDataUrl } from '../../utils/imageUtils';
 
 interface Props {
   doc: VehicleDocument;
@@ -10,7 +11,7 @@ interface Props {
 }
 
 export default function DocumentCard({ doc, onTap, onEdit }: Props) {
-  const isImage = doc.imageData.startsWith('data:image');
+  const isImage = isSafeImageDataUrl(doc.imageData);
   const daysUntilExpiry = doc.expiresAt
     ? differenceInDays(new Date(doc.expiresAt), new Date())
     : null;

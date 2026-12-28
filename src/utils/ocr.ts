@@ -1,4 +1,5 @@
 import Tesseract from 'tesseract.js';
+import { isAllowedImageFile, MAX_MEDIA_BYTES } from './imageUtils';
 
 export interface ParsedReceipt {
   /** Full text output from Tesseract — useful for debugging or fallback display. */
@@ -15,14 +16,27 @@ export interface ParsedReceipt {
   odometer?: number;
 }
 
+const MAX_OCR_TEXT_CHARS = 200_000;
+
+function maxOf(values: number[]): number | undefined {
+  if (values.length === 0) return undefined;
+  return values.reduce((max, n) => (n > max ? n : max), values[0]);
+}
+
 /**
  * OCR a receipt image and extract the most useful fields. Lazy callers should
  * dynamic-import this module — Tesseract.js + WASM weighs ~2MB and shouldn't
  * land in the main bundle.
  */
 export async function scanReceipt(file: File | Blob): Promise<ParsedReceipt> {
+  if (file.size > MAX_MEDIA_BYTES) {
+    throw new Error('Receipt image is too large (max 15 MB)');
+  }
+  if (!isAllowedImageFile(file)) {
+    throw new Error('Unsupported receipt image format');
+  }
   const { data } = await Tesseract.recognize(file, 'eng');
-  const text = data.text;
+  const text = (data.text ?? '').slice(0, MAX_OCR_TEXT_CHARS);
   return {
     rawText: text,
     amount:         extractAmount(text),
@@ -52,8 +66,7 @@ function extractAmount(text: string): number | undefined {
     const n = Number(tm[1]);
     if (!Number.isNaN(n) && n > 0) candidates.push(n);
   }
-  if (candidates.length === 0) return undefined;
-  return Math.max(...candidates);
+  return maxOf(candidates);
 }
 
 /** ISO date if we can find one in common receipt formats. */
@@ -112,14 +125,14 @@ function extractLitres(text: string): number | undefined {
 /** Price per litre in $/L. Also catches $/gal converted. */
 function extractPricePerLitre(text: string): number | undefined {
   // "$1.469/L" or "1.469 /L"
-  const lRe = /\$?\s*(\d\.\d{2,3})\s*[\/]\s*l\b/i;
+  const lRe = /\$?\s*(\d\.\d{2,3})\s*[/]\s*l\b/i;
   const lm = lRe.exec(text);
   if (lm) {
     const n = Number(lm[1]);
     if (n > 0 && n < 10) return n;
   }
   // "$X.XXX/gal" → convert to $/L
-  const gRe = /\$?\s*(\d\.\d{2,3})\s*[\/]\s*gal/i;
+  const gRe = /\$?\s*(\d\.\d{2,3})\s*[/]\s*gal/i;
   const gm = gRe.exec(text);
   if (gm) {
     const n = Number(gm[1]);
@@ -137,6 +150,5 @@ function extractOdometer(text: string): number | undefined {
     const n = Number(m[1]);
     if (!Number.isNaN(n) && n >= 100 && n < 10_000_000) candidates.push(n);
   }
-  if (candidates.length === 0) return undefined;
-  return Math.max(...candidates);
+  return maxOf(candidates);
 }

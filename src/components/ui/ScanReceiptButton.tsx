@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react';
 import { Sparkles, Loader2 } from 'lucide-react';
 import type { ParsedReceipt } from '../../utils/ocr';
+import { isAllowedImageFile, MAX_MEDIA_BYTES } from '../../utils/imageUtils';
 
 interface Props {
   /** Called when OCR completes with parsed fields. */
@@ -25,6 +26,7 @@ export default function ScanReceiptButton({ onParsed, label = 'Scan receipt to f
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
+    if (file.size > MAX_MEDIA_BYTES || !isAllowedImageFile(file)) return;
     setBusy(true);
     try {
       const { scanReceipt } = await import('../../utils/ocr');
@@ -42,7 +44,7 @@ export default function ScanReceiptButton({ onParsed, label = 'Scan receipt to f
       <input
         ref={inputRef}
         type="file"
-        accept="image/*"
+        accept="image/jpeg,image/png,image/webp,image/heic,image/heif"
         capture="environment"
         className="hidden"
         onChange={handle}

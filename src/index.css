@@ -2,110 +2,88 @@
 @tailwind components;
 @tailwind utilities;
 
-/* ---------------------------------------------------------------------------
-   CSS variables
-   --------------------------------------------------------------------------- */
 :root {
   --safe-bottom: env(safe-area-inset-bottom, 0px);
   --safe-top: env(safe-area-inset-top, 0px);
   --nav-height: 56px;
 
-  /* Accent — space-separated RGB so Tailwind opacity modifiers work. */
-  --tw-accent-rgb: 0 122 255;
-
-  /* Glassmorphism blobs — light mode (Ocean default).
-     High opacity + large coverage so glass panels have vivid colour to blur. */
-  --blob-light-1: rgba(80, 133, 224, 0.32);
-  --blob-light-2: rgba(99, 57, 210, 0.24);
-
-  /* Dark mode blobs (Ocean default) */
-  --blob-1: rgba(80, 133, 224, 0.32);
-  --blob-2: rgba(99, 57, 210, 0.24);
+  /* Default S2K Amber accent */
+  --tw-accent-rgb: 217 119 6;
+  --blob-light-1: rgba(255, 157, 28, 0.14);
+  --blob-light-2: rgba(255, 93, 20, 0.08);
+  --blob-1: rgba(255, 130, 16, 0.09);
+  --blob-2: rgba(15, 11, 8, 0.92);
 }
 
-/* ---------------------------------------------------------------------------
-   Light-mode per-theme overrides.
-   html.theme-* specificity beats :root; html.dark.theme-* beats these.
-   --------------------------------------------------------------------------- */
+/* Light-mode per-theme overrides */
+html.theme-s2k {
+  --tw-accent-rgb: 217 119 6;
+  --blob-light-1: rgba(255, 157, 28, 0.14);
+  --blob-light-2: rgba(255, 93, 20, 0.08);
+}
 
 html.theme-ocean {
   --tw-accent-rgb: 0 122 255;
-  --blob-light-1: rgba(80, 133, 224, 0.32);
-  --blob-light-2: rgba(99, 57, 210, 0.24);
+  --blob-light-1: rgba(80, 133, 224, 0.22);
+  --blob-light-2: rgba(99, 57, 210, 0.16);
 }
 
 html.theme-electric {
   --tw-accent-rgb: 14 116 144;
-  --blob-light-1: rgba(34, 211, 238, 0.30);
-  --blob-light-2: rgba(0, 160, 210, 0.22);
-}
-
-html.theme-aurora {
-  --tw-accent-rgb: 109 40 217;
-  --blob-light-1: rgba(139, 92, 246, 0.32);
-  --blob-light-2: rgba(79, 42, 210, 0.24);
+  --blob-light-1: rgba(34, 211, 238, 0.22);
+  --blob-light-2: rgba(0, 160, 210, 0.16);
 }
 
 html.theme-emerald {
   --tw-accent-rgb: 5 150 105;
-  --blob-light-1: rgba(16, 185, 129, 0.30);
-  --blob-light-2: rgba(5, 120, 80, 0.22);
+  --blob-light-1: rgba(16, 185, 129, 0.22);
+  --blob-light-2: rgba(5, 120, 80, 0.16);
 }
 
 html.theme-sunset {
   --tw-accent-rgb: 234 88 12;
-  --blob-light-1: rgba(251, 146, 60, 0.32);
-  --blob-light-2: rgba(239, 68, 68, 0.24);
+  --blob-light-1: rgba(251, 146, 60, 0.24);
+  --blob-light-2: rgba(239, 68, 68, 0.18);
 }
 
-/* ---------------------------------------------------------------------------
-   Dark-mode per-theme overrides
-   --------------------------------------------------------------------------- */
-
+/* Dark-mode per-theme overrides */
 html.dark,
+html.dark.theme-s2k {
+  --tw-accent-rgb: 255 157 28;
+  --blob-1: rgba(255, 130, 16, 0.09);
+  --blob-2: rgba(15, 11, 8, 0.92);
+}
+
 html.dark.theme-ocean {
   --tw-accent-rgb: 80 133 224;
-  --blob-1: rgba(80, 133, 224, 0.32);
-  --blob-2: rgba(99,  57, 210, 0.24);
+  --blob-1: rgba(80, 133, 224, 0.18);
+  --blob-2: rgba(99, 57, 210, 0.14);
 }
 
 html.dark.theme-electric {
   --tw-accent-rgb: 34 211 238;
-  --blob-1: rgba(34, 211, 238, 0.28);
-  --blob-2: rgba(0,  160, 210, 0.22);
-}
-
-html.dark.theme-aurora {
-  --tw-accent-rgb: 139 92 246;
-  --blob-1: rgba(139, 92, 246, 0.30);
-  --blob-2: rgba( 79, 42, 210, 0.24);
+  --blob-1: rgba(34, 211, 238, 0.16);
+  --blob-2: rgba(0, 160, 210, 0.12);
 }
 
 html.dark.theme-emerald {
   --tw-accent-rgb: 16 185 129;
-  --blob-1: rgba( 16, 185, 129, 0.28);
-  --blob-2: rgba(  5, 120,  80, 0.22);
+  --blob-1: rgba(16, 185, 129, 0.16);
+  --blob-2: rgba(5, 120, 80, 0.12);
 }
 
 html.dark.theme-sunset {
   --tw-accent-rgb: 251 146 60;
-  --blob-1: rgba(251, 146,  60, 0.28);
-  --blob-2: rgba(239,  68,  68, 0.24);
+  --blob-1: rgba(251, 146, 60, 0.16);
+  --blob-2: rgba(239, 68, 68, 0.12);
 }
 
-/* ---------------------------------------------------------------------------
-   Base
-   --------------------------------------------------------------------------- */
-
-/* Prevent iOS double-tap zoom */
 * {
   touch-action: manipulation;
   -webkit-tap-highlight-color: transparent;
 }
 
 html {
-  /* iOS PWA height fix: -webkit-fill-available = true physical screen height.
-     plain height:100% stops short of the safe-area zone. */
   height: 100%;
   height: -webkit-fill-available;
   overscroll-behavior: none;
@@ -115,35 +93,81 @@ body {
   height: 100%;
   height: -webkit-fill-available;
   overscroll-behavior: none;
-  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Roboto, sans-serif;
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
   -webkit-font-smoothing: antialiased;
-  /* Light mode: pure white base with large vivid blobs — glass panels
-     need strong colour behind them for the frosted effect to read. */
-  background-color: #ffffff;
+  background-color: #f4f2ee;
   background-image:
-    radial-gradient(ellipse 85% 75% at 5% 0%,   var(--blob-light-1) 0%, transparent 100%),
-    radial-gradient(ellipse 75% 80% at 95% 100%, var(--blob-light-2) 0%, transparent 100%);
+    radial-gradient(ellipse 80% 70% at 10% 0%, var(--blob-light-1) 0%, transparent 100%),
+    radial-gradient(ellipse 75% 75% at 95% 100%, var(--blob-light-2) 0%, transparent 100%);
   background-attachment: fixed;
-  color: #000;
+  color: #14110e;
+}
+
+html.dark {
+  color-scheme: dark;
 }
 
 html.dark body {
-  background-color: #080E1C;
-  color: #fff;
-  /* Dark mode: deep navy with large vivid blobs */
+  background-color: #070605;
+  color: #fef3c7;
   background-image:
-    radial-gradient(ellipse 80% 70% at 5% 0%,   var(--blob-1) 0%, transparent 100%),
-    radial-gradient(ellipse 70% 75% at 95% 100%, var(--blob-2) 0%, transparent 100%);
+    radial-gradient(ellipse 68% 58% at 40% 25%, var(--blob-1) 0%, #070605 68%);
   background-attachment: fixed;
+}
+
+/* Subtle dark-amber scrollbars matching ep3-s2k-dash */
+html.dark * {
+  scrollbar-width: thin;
+  scrollbar-color: #3a2b1d transparent;
+}
+
+html.dark ::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+html.dark ::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+html.dark ::-webkit-scrollbar-thumb {
+  background-color: #3a2b1d;
+  border-radius: 9999px;
+}
+
+html.dark ::-webkit-scrollbar-thumb:hover {
+  background-color: #5c432b;
 }
 
 #root {
   height: 100%;
 }
 
-/* ---------------------------------------------------------------------------
-   Scroll
-   --------------------------------------------------------------------------- */
+/* S2K Car Mode optimizations for Kenwood DMX7706S + CarlinKit Android 13 WebView */
+html.car-mode body {
+  background-color: #070605 !important;
+  background-image: none !important;
+}
+
+html.car-mode .mt-surface {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  background-color: #120e0a !important;
+  border-color: #302317 !important;
+}
+
+html.car-mode [class*="backdrop-blur"] {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+html.car-mode .car-touch {
+  min-height: 44px;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
 
 .scroll-area {
   overflow-y: auto;
@@ -151,13 +175,17 @@ html.dark body {
   overscroll-behavior-y: contain;
 }
 
-/* Prevent inputs from zooming on iOS (min 16 px) */
+/* Prevent inputs from zooming on iOS */
 input, select, textarea {
   font-size: 16px !important;
 }
 
-/* Prevent iOS date/time inputs from overflowing their container.
-   Safari's UA stylesheet imposes a min-width that ignores w-full. */
+html.car-mode input,
+html.car-mode select,
+html.car-mode textarea {
+  font-size: 14px !important;
+}
+
 input[type="date"],
 input[type="time"],
 input[type="datetime-local"] {
@@ -166,21 +194,11 @@ input[type="datetime-local"] {
   box-sizing: border-box;
 }
 
-/* ---------------------------------------------------------------------------
-   Utilities
-   --------------------------------------------------------------------------- */
-
-.list-separator > * + * {
-  border-top: 1px solid;
+.dock-surface {
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.025) 0%, rgba(255, 255, 255, 0) 24%),
+    linear-gradient(90deg, #11100e 0%, #0d0c0b 100%);
 }
-
-.separator {
-  @apply border-gray-200 dark:border-white/[0.08];
-}
-
-/* ---------------------------------------------------------------------------
-   Animations
-   --------------------------------------------------------------------------- */
 
 @keyframes slideUp {
   from { transform: translateY(100%); opacity: 0; }
@@ -193,143 +211,40 @@ input[type="datetime-local"] {
 }
 
 .animate-slide-up {
-  animation: slideUp 0.28s cubic-bezier(0.32, 0.72, 0, 1) both;
+  animation: slideUp 0.24s cubic-bezier(0.32, 0.72, 0, 1) both;
 }
 
 .animate-fade-in {
-  animation: fadeIn 0.2s ease both;
+  animation: fadeIn 0.18s ease both;
 }
-
-/* Tutorial highlight — pulsing ring drawn via outline so it isn't clipped by
-   overflow-hidden on Card / rounded containers. */
-@keyframes tutorialPulse {
-  0%, 100% {
-    outline-color: rgba(var(--tw-accent-rgb), 0.12);
-    outline-offset: 2px;
-  }
-  50% {
-    outline-color: rgba(var(--tw-accent-rgb), 0.45);
-    outline-offset: 4px;
-  }
-}
-
-.tutorial-highlight {
-  outline: 2px solid rgba(var(--tw-accent-rgb), 0.3);
-  outline-offset: 3px;
-  animation: tutorialPulse 2s ease-in-out infinite;
-}
-
-/* Achievement unlock — badge pops in with a satisfying overshoot. */
-@keyframes badgePop {
-  0%   { transform: scale(0.4) rotate(-8deg); opacity: 0; }
-  60%  { transform: scale(1.12) rotate(2deg); opacity: 1; }
-  100% { transform: scale(1) rotate(0deg);   opacity: 1; }
-}
-
-.animate-badge-pop {
-  animation: badgePop 0.6s cubic-bezier(0.34, 1.56, 0.64, 1) both;
-}
-
-@keyframes badgeShimmer {
-  0%   { box-shadow: 0 0 0 0 rgba(var(--tw-accent-rgb), 0.45); }
-  70%  { box-shadow: 0 0 0 14px rgba(var(--tw-accent-rgb), 0); }
-  100% { box-shadow: 0 0 0 0 rgba(var(--tw-accent-rgb), 0); }
-}
-
-.animate-badge-shimmer {
-  animation: badgeShimmer 1.4s ease-out 0.3s 2;
-}
-
-/* Subtle pulse used on the achievements nav badge when something is unseen. */
-@keyframes dotPulse {
-  0%, 100% { transform: scale(1);   opacity: 1; }
-  50%      { transform: scale(1.4); opacity: 0.6; }
-}
-
-.animate-dot-pulse {
-  animation: dotPulse 1.6s ease-in-out infinite;
-}
-
-/* Confetti burst for tier-3 / tier-4 achievement unlocks.
-   Each piece reads --dx / --dy / --rot custom properties set inline. */
-@keyframes confettiBurst {
-  0% {
-    transform: translate(0, 0) rotate(0deg) scale(0.6);
-    opacity: 0;
-  }
-  10% {
-    opacity: 1;
-  }
-  100% {
-    transform: translate(var(--dx, 0), var(--dy, 0)) rotate(var(--rot, 360deg)) scale(1);
-    opacity: 0;
-  }
-}
-
-.confetti-piece {
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  border-radius: 2px;
-  animation: confettiBurst 1.6s cubic-bezier(0.18, 0.6, 0.42, 1) forwards;
-  will-change: transform, opacity;
-}
-
-/* Tier-4 unlock screen flash — brief white wash that fades immediately. */
-@keyframes screenFlash {
-  0%   { opacity: 0; }
-  20%  { opacity: 1; }
-  100% { opacity: 0; }
-}
-
-.animate-screen-flash {
-  animation: screenFlash 0.55s ease-out forwards;
-}
-
-/* ---------------------------------------------------------------------------
-   Progress bar
-   --------------------------------------------------------------------------- */
 
 .progress-bar {
-  height: 4px;
-  border-radius: 2px;
-  background: #E5E5EA;
+  height: 5px;
+  border-radius: 3px;
+  background: #e5e2dc;
   overflow: hidden;
 }
 
 .dark .progress-bar {
-  background: rgba(255, 255, 255, 0.10);
+  background: #241910;
 }
 
 .progress-fill {
   height: 100%;
-  border-radius: 2px;
-  transition: width 0.3s ease;
+  border-radius: 3px;
+  transition: width 0.25s ease;
 }
-
-/* ---------------------------------------------------------------------------
-   Nav icon glow — uses the active theme's accent colour automatically.
-   Both light and dark mode get the glow since background is now colourful.
-   --------------------------------------------------------------------------- */
 
 .nav-icon-active {
-  filter: drop-shadow(0 0 5px rgb(var(--tw-accent-rgb) / 0.50));
+  filter: drop-shadow(0 0 5px rgb(var(--tw-accent-rgb) / 0.55));
 }
-
-html.dark .nav-icon-active {
-  filter: drop-shadow(0 0 7px rgb(var(--tw-accent-rgb) / 0.70));
-}
-
-/* ---------------------------------------------------------------------------
-   Recharts dark-mode overrides
-   --------------------------------------------------------------------------- */
 
 .dark .recharts-text,
 .dark .recharts-cartesian-axis-tick-value {
-  fill: #8896B0;
+  fill: #a8a29e;
 }
 
 .dark .recharts-cartesian-grid-horizontal line,
 .dark .recharts-cartesian-grid-vertical line {
-  stroke: rgba(255, 255, 255, 0.08);
+  stroke: #2a1e14;
 }

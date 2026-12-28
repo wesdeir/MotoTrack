@@ -1,13 +1,13 @@
-import { useState, useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Plus, Droplets } from 'lucide-react';
-import { useVehicle } from '../../hooks/useVehicle';
-import { useFuel } from '../../hooks/useFuel';
+import { useGarage } from '../../context/GarageContext';
+import { useVehicleFormatters } from '../../hooks/useVehicleFormatters';
+import { useDashBridge } from '../../hooks/useDashBridge';
 import {
   calculateAverageFuelEconomy,
   calculateTotalFuelSpend,
   detectEconomyAnomalies,
 } from '../../utils/fuelCalc';
-import { formatCurrency } from '../../utils/formatters';
 import PageHeader from '../../components/ui/PageHeader';
 import Card from '../../components/ui/Card';
 import EmptyState from '../../components/ui/EmptyState';
@@ -16,14 +16,22 @@ import StatCard from '../../components/ui/StatCard';
 import FuelItem from '../../components/features/FuelItem';
 import FuelForm from './FuelForm';
 import type { FuelRecord } from '../../models';
-import { useTutorialHighlight } from '../../hooks/useTutorialHighlight';
 
 export default function FuelPage() {
-  const { vehicle } = useVehicle();
-  const { records, addRecord, updateRecord, deleteRecord } = useFuel(vehicle?.id);
+  const { vehicle, fuel: records, addFuel, updateFuel, deleteFuel } = useGarage();
+  const fmt = useVehicleFormatters(vehicle);
+  const { fuelIntent, clearFuelIntent } = useDashBridge();
 
   const [formOpen, setFormOpen] = useState(false);
   const [selected, setSelected] = useState<FuelRecord | null>(null);
+
+  // Open FuelForm automatically when launched from ep3-s2k-dash deep-link
+  useEffect(() => {
+    if (fuelIntent && vehicle) {
+      setSelected(null);
+      setFormOpen(true);
+    }
+  }, [fuelIntent, vehicle]);
 
   const avgEconomy = useMemo(() => calculateAverageFuelEconomy(records), [records]);
   const totalSpend = useMemo(() => calculateTotalFuelSpend(records), [records]);
@@ -33,23 +41,32 @@ export default function FuelPage() {
     [records],
   );
 
-  const hlStats = useTutorialHighlight('fuel-stats');
+  const openNew = () => {
+    setSelected(null);
+    setFormOpen(true);
+  };
+  const openEdit = (r: FuelRecord) => {
+    setSelected(r);
+    setFormOpen(true);
+  };
 
-  const openNew = () => { setSelected(null); setFormOpen(true); };
-  const openEdit = (r: FuelRecord) => { setSelected(r); setFormOpen(true); };
-
-  const handleSave = async (data: Parameters<typeof addRecord>[0]) => {
-    if (selected) {
-      await updateRecord(selected.id, data);
-    } else {
-      await addRecord(data);
-    }
+  const closeForm = () => {
     setFormOpen(false);
+    clearFuelIntent();
+  };
+
+  const handleSave = async (data: Parameters<typeof addFuel>[0]) => {
+    if (selected) {
+      await updateFuel(selected.id, data);
+    } else {
+      await addFuel(data);
+    }
+    closeForm();
   };
 
   const handleDelete = async () => {
-    if (selected) await deleteRecord(selected.id);
-    setFormOpen(false);
+    if (selected) await deleteFuel(selected.id);
+    closeForm();
   };
 
   return (
@@ -66,34 +83,29 @@ export default function FuelPage() {
       />
 
       {records.length > 0 && (
-        <div className={`px-4 pb-3 grid grid-cols-2 gap-3 rounded-2xl ${hlStats}`}>
+        <div className="px-4 pt-3 pb-3 grid grid-cols-2 sm:grid-cols-4 gap-2.5 flex-shrink-0">
           <StatCard
-            label="Avg Economy"
-            value={avgEconomy != null ? `${avgEconomy.toFixed(1)}` : '—'}
-            subValue="L / 100 km"
+            label="Weighted Avg"
+            value={avgEconomy != null ? fmt.toDisplayEco(avgEconomy).toFixed(1) : '—'}
+            subValue={fmt.economyUnit}
             accent="blue"
           />
           <StatCard
-            label="Total Fuel Spend"
-            value={formatCurrency(totalSpend)}
+            label="Total Spend"
+            value={fmt.formatMoney(totalSpend)}
             subValue="all time"
             accent="green"
           />
-        </div>
-      )}
-
-      {records.length > 0 && lastFull && (
-        <div className="px-4 pb-3 grid grid-cols-2 gap-3">
           <StatCard
-            label="Last Tank Economy"
-            value={lastFull.lPer100km != null ? `${lastFull.lPer100km.toFixed(1)}` : '—'}
-            subValue="L / 100 km"
+            label="Last Tank"
+            value={lastFull?.lPer100km != null ? fmt.toDisplayEco(lastFull.lPer100km).toFixed(1) : '—'}
+            subValue={fmt.economyUnit}
             accent="blue"
           />
           <StatCard
-            label="Last Fill Cost"
-            value={formatCurrency(records[0]?.totalCost ?? 0)}
-            subValue={records[0]?.litres ? `${records[0].litres.toFixed(1)} L` : ''}
+            label="Last Fill"
+            value={fmt.formatMoney(records[0]?.totalCost ?? 0)}
+            subValue={records[0]?.litres ? fmt.formatVolume(records[0].litres) : ''}
             accent="green"
           />
         </div>
@@ -104,14 +116,20 @@ export default function FuelPage() {
           <EmptyState
             icon={Droplets}
             title="No fuel records"
-            description="Tap Add to log your first fill-up and start tracking fuel economy."
+            description="Tap Add to log your first fill-up and track economy."
             action={{ label: 'Log Fill-Up', onClick: openNew }}
           />
         ) : (
           <Card padding={false}>
-            <div className="divide-y divide-gray-100 dark:divide-white/[0.07]">
+            <div className="divide-y divide-stone-200 dark:divide-[#2a1f16]">
               {records.map((r) => (
-                <FuelItem key={r.id} record={r} onClick={() => openEdit(r)} isAnomaly={anomalyIds.has(r.id)} />
+                <FuelItem
+                  key={r.id}
+                  record={r}
+                  vehicle={vehicle}
+                  onClick={() => openEdit(r)}
+                  isAnomaly={anomalyIds.has(r.id)}
+                />
               ))}
             </div>
           </Card>
@@ -121,12 +139,14 @@ export default function FuelPage() {
       <FuelForm
         isOpen={formOpen}
         record={selected}
+        vehicle={vehicle}
         vehicleId={vehicle?.id ?? ''}
         currentOdometer={vehicle?.currentOdometer ?? 0}
         allRecords={records}
+        initialIntent={fuelIntent}
         onSave={handleSave}
         onDelete={handleDelete}
-        onClose={() => setFormOpen(false)}
+        onClose={closeForm}
       />
     </div>
   );

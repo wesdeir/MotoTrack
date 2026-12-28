@@ -5,8 +5,8 @@ import type {
   FuelRecord,
   Reminder,
   VehicleDocument,
-  UnlockedAchievement,
-  HealthScoreSnapshot,
+  TireSet,
+  RecallAck,
 } from '../models';
 
 class MotoTrackDB extends Dexie {
@@ -15,8 +15,8 @@ class MotoTrackDB extends Dexie {
   fuelRecords!: Table<FuelRecord, string>;
   reminders!: Table<Reminder, string>;
   documents!: Table<VehicleDocument, string>;
-  unlockedAchievements!: Table<UnlockedAchievement, string>;
-  healthScoreSnapshots!: Table<HealthScoreSnapshot, string>;
+  tireSets!: Table<TireSet, string>;
+  recallAcks!: Table<RecallAck, string>;
 
   constructor() {
     super('MotoTrackDB');
@@ -34,15 +34,25 @@ class MotoTrackDB extends Dexie {
     this.version(3).stores({
       documents: 'id, vehicleId, type',
     });
-    // v4: gamification — unlocked achievements per vehicle
+    // v4: legacy gamification table (dropped in v7)
     this.version(4).stores({
       unlockedAchievements: 'id, vehicleId, achievementId, seen, [vehicleId+achievementId]',
     });
-    // v6: daily health-score snapshots, used by the Phoenix achievement and
-    //     future health-history features. One row per vehicle per day.
-    //     (v5 was skipped — `pinned` was added as a no-index optional column.)
+    // v6: legacy health-score snapshots (dropped in v7)
     this.version(6).stores({
       healthScoreSnapshots: 'id, vehicleId, date, [vehicleId+date]',
+    });
+    // v7: pure utility + sync tombstones + tireSets + recallAcks
+    this.version(7).stores({
+      vehicles: 'id, updatedAt, createdAt, deletedAt',
+      maintenanceRecords: 'id, vehicleId, category, date, odometer, updatedAt, deletedAt',
+      fuelRecords: 'id, vehicleId, date, odometer, updatedAt, deletedAt',
+      reminders: 'id, vehicleId, serviceType, isActive, updatedAt, deletedAt',
+      documents: 'id, vehicleId, type, updatedAt, deletedAt',
+      tireSets: 'id, vehicleId, mounted, updatedAt, deletedAt',
+      recallAcks: 'id, vehicleId, &[vehicleId+campaignNumber], updatedAt, deletedAt',
+      unlockedAchievements: null,
+      healthScoreSnapshots: null,
     });
   }
 }

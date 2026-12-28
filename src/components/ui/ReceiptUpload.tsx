@@ -1,6 +1,15 @@
 import { useRef, useState } from 'react';
 import { Camera, FolderOpen, Trash2, FileText, Sparkles } from 'lucide-react';
-import { compressImage, approxSizeKB } from '../../utils/imageUtils';
+import {
+  compressImage,
+  approxSizeKB,
+  isAllowedImageFile,
+  isValidPdfFile,
+  isSafeImageDataUrl,
+  isSafePdfDataUrl,
+  sanitizeFileName,
+  MAX_MEDIA_BYTES,
+} from '../../utils/imageUtils';
 import ReceiptViewer from './ReceiptViewer';
 import type { ParsedReceipt } from '../../utils/ocr';
 
@@ -17,8 +26,6 @@ interface ReceiptUploadProps {
   onScanned?: (parsed: ParsedReceipt) => void;
 }
 
-const MAX_BYTES = 15_000_000;
-
 export default function ReceiptUpload({ value, fileName, onChange, onRemove, onScanned }: ReceiptUploadProps) {
   const cameraRef = useRef<HTMLInputElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -27,30 +34,45 @@ export default function ReceiptUpload({ value, fileName, onChange, onRemove, onS
   const [scanning, setScanning] = useState(false);
   const [viewerOpen, setViewerOpen] = useState(false);
 
-  const isPDF = value?.startsWith('data:application/pdf');
+  const isPDF = isSafePdfDataUrl(value);
+  const isImage = isSafeImageDataUrl(value);
 
   const processFile = async (file: File | undefined) => {
     if (!file) return;
     setError(null);
-    if (file.size > MAX_BYTES) { setError('File is too large (max 15 MB)'); return; }
+    if (file.size > MAX_MEDIA_BYTES) { setError('File is too large (max 15 MB)'); return; }
     setLoading(true);
     try {
       let dataUrl: string;
-      if (file.type === 'application/pdf') {
+      let safeName: string;
+      if (file.type.toLowerCase() === 'application/pdf') {
+        if (!(await isValidPdfFile(file))) {
+          setError('Invalid PDF file — please choose a valid PDF document');
+          return;
+        }
         dataUrl = await new Promise<string>((resolve, reject) => {
           const reader = new FileReader();
           reader.onload = () => resolve(reader.result as string);
           reader.onerror = reject;
           reader.readAsDataURL(file);
         });
-      } else {
+        if (!isSafePdfDataUrl(dataUrl)) {
+          setError('Invalid PDF encoding');
+          return;
+        }
+        safeName = sanitizeFileName(file.name, 'receipt.pdf', '.pdf');
+      } else if (isAllowedImageFile(file)) {
         dataUrl = await compressImage(file);
+        safeName = sanitizeFileName(file.name, 'receipt.jpg', '.jpg');
+      } else {
+        setError('Unsupported file type — please upload a JPEG, PNG, WebP, or PDF');
+        return;
       }
-      onChange(dataUrl, file.name);
+      onChange(dataUrl, safeName);
 
       // Optional auto-OCR for image receipts. Lazy-imported so tesseract.js
       // only loads when actually scanning. Failure is non-fatal.
-      if (onScanned && file.type.startsWith('image/')) {
+      if (onScanned && isAllowedImageFile(file)) {
         setScanning(true);
         try {
           const { scanReceipt } = await import('../../utils/ocr');
@@ -79,8 +101,8 @@ export default function ReceiptUpload({ value, fileName, onChange, onRemove, onS
 
   const hiddenInputs = (
     <>
-      <input ref={cameraRef} type="file" accept="image/*" capture="environment" className="hidden" onChange={onInput} />
-      <input ref={fileRef} type="file" accept="image/*,application/pdf" className="hidden" onChange={onInput} />
+      <input ref={cameraRef} type="file" accept="image/jpeg,image/png,image/webp,image/heic,image/heif" capture="environment" className="hidden" onChange={onInput} />
+      <input ref={fileRef} type="file" accept="image/jpeg,image/png,image/webp,image/gif,image/heic,image/heif,application/pdf" className="hidden" onChange={onInput} />
     </>
   );
 
@@ -122,8 +144,13 @@ export default function ReceiptUpload({ value, fileName, onChange, onRemove, onS
               <span className="text-xs text-ios-gray dark:text-gray-400 px-3 truncate max-w-full">{fileName ?? 'PDF Receipt'}</span>
               <span className="text-xs text-ios-gray dark:text-gray-500">{approxSizeKB(value)} KB</span>
             </div>
-          ) : (
+          ) : isImage ? (
             <img src={value} alt="Receipt" className="w-full max-h-48 object-contain bg-gray-50 dark:bg-white/[0.03]" />
+          ) : (
+            <div className="flex flex-col items-center justify-center gap-2 py-6 bg-white/30 dark:bg-white/[0.05]">
+              <FileText size={32} className="text-ios-gray" />
+              <span className="text-xs text-ios-gray dark:text-gray-400 px-3">Unsupported attachment</span>
+            </div>
           )}
         </button>
         <button

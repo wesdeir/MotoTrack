@@ -1,9 +1,5 @@
 import type { Vehicle } from '../models';
 
-// ---------------------------------------------------------------------------
-// Types
-// ---------------------------------------------------------------------------
-
 export interface VehicleForm {
   nickname: string;
   year: number | '';
@@ -14,27 +10,57 @@ export interface VehicleForm {
   vin: string;
   currentOdometer: number | '';
   tankSizeLitres: number | '';
+  units: Vehicle['units'];
+  fuelUnits: Vehicle['fuelUnits'];
   currency: Vehicle['currency'];
 }
-
-// ---------------------------------------------------------------------------
-// Constants
-// ---------------------------------------------------------------------------
 
 export const CURRENCY_OPTIONS = [
   { value: 'CAD' as const, label: 'CAD ($)' },
   { value: 'USD' as const, label: 'USD ($)' },
 ];
 
-// ---------------------------------------------------------------------------
-// Factory / conversion
-// ---------------------------------------------------------------------------
+export const DISTANCE_UNIT_OPTIONS = [
+  { value: 'km' as const, label: 'Kilometres (km)' },
+  { value: 'miles' as const, label: 'Miles (mi)' },
+];
+
+export const FUEL_UNIT_OPTIONS = [
+  { value: 'litres' as const, label: 'Litres (L)' },
+  { value: 'gallons' as const, label: 'US Gallons (gal)' },
+];
 
 export function emptyVehicleForm(): VehicleForm {
   return {
-    nickname: '', year: '', make: '', model: '',
-    trim: '', engine: '', vin: '', currentOdometer: '',
-    tankSizeLitres: '', currency: 'CAD',
+    nickname: '',
+    year: '',
+    make: '',
+    model: '',
+    trim: '',
+    engine: '',
+    vin: '',
+    currentOdometer: '',
+    tankSizeLitres: '',
+    units: 'km',
+    fuelUnits: 'litres',
+    currency: 'CAD',
+  };
+}
+
+export function ep3QuickStartForm(currentOdometer = 314000): VehicleForm {
+  return {
+    nickname: 'Civic SiR',
+    year: 2002,
+    make: 'Honda',
+    model: 'Civic',
+    trim: 'SiR (EP3)',
+    engine: '2.0L DOHC i-VTEC (K20A3)',
+    vin: '',
+    currentOdometer,
+    tankSizeLitres: 50,
+    units: 'km',
+    fuelUnits: 'litres',
+    currency: 'CAD',
   };
 }
 
@@ -49,12 +75,14 @@ export function vehicleToForm(v: Vehicle): VehicleForm {
     vin: v.vin ?? '',
     currentOdometer: v.currentOdometer,
     tankSizeLitres: v.tankSizeLitres ?? '',
+    units: v.units ?? 'km',
+    fuelUnits: v.fuelUnits ?? 'litres',
     currency: v.currency ?? 'CAD',
   };
 }
 
-/** Convert form state to the data shape `addVehicle` / `updateVehicle` expect. */
 export function formToVehicleData(form: VehicleForm): Omit<Vehicle, 'id' | 'createdAt' | 'updatedAt'> {
+  const odo = Number(form.currentOdometer);
   return {
     nickname: form.nickname.trim(),
     year: Number(form.year),
@@ -63,17 +91,14 @@ export function formToVehicleData(form: VehicleForm): Omit<Vehicle, 'id' | 'crea
     trim: form.trim.trim() || undefined,
     engine: form.engine.trim() || undefined,
     vin: form.vin.trim() || undefined,
-    currentOdometer: Number(form.currentOdometer),
+    currentOdometer: odo,
+    manualOdometer: odo,
     tankSizeLitres: form.tankSizeLitres !== '' ? Number(form.tankSizeLitres) : undefined,
     currency: form.currency,
-    units: 'km',
-    fuelUnits: 'litres',
+    units: form.units,
+    fuelUnits: form.fuelUnits,
   };
 }
-
-// ---------------------------------------------------------------------------
-// Validation
-// ---------------------------------------------------------------------------
 
 export function validateVehicleForm(form: VehicleForm): Partial<Record<keyof VehicleForm, string>> {
   const errs: Partial<Record<keyof VehicleForm, string>> = {};

@@ -1,12 +1,28 @@
-import type { Vehicle, MaintenanceRecord } from '../models';
+import type { Vehicle, MaintenanceRecord, TireSet } from '../models';
+import { CATEGORY_LABELS } from '../models';
 import { formatDate, formatOdometer, formatCurrency } from './formatters';
+import { getTireSetTotalKm } from '../components/features/TireSetModal';
 
-const PAGE_W = 210;  // A4 mm
+const PAGE_W = 210; // A4 mm
 const PAGE_H = 297;
 const MARGIN = 14;
-const COL_THUMB = 22;  // thumbnail column width
-const COL_COST = 28;   // cost column width
-const COL_INFO = PAGE_W - MARGIN * 2 - COL_THUMB - COL_COST - 8; // remaining
+const CONTENT_W = PAGE_W - MARGIN * 2;
+const FOOTER_H = 14;
+
+function detectImageFormat(dataUrl: string): 'JPEG' | 'PNG' | 'WEBP' {
+  if (dataUrl.startsWith('data:image/png')) return 'PNG';
+  if (dataUrl.startsWith('data:image/webp')) return 'WEBP';
+  return 'JPEG';
+}
+
+function getImageDimensions(dataUrl: string): Promise<{ w: number; h: number } | null> {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => resolve({ w: img.naturalWidth || 1, h: img.naturalHeight || 1 });
+    img.onerror = () => resolve(null);
+    img.src = dataUrl;
+  });
+}
 
 async function shareOrDownload(blob: Blob, fileName: string): Promise<void> {
   const file = new File([blob], fileName, { type: 'application/pdf' });
@@ -22,9 +38,16 @@ async function shareOrDownload(blob: Blob, fileName: string): Promise<void> {
   setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }
 
+/**
+ * Resale-Ready Vehicle Service Dossier PDF.
+ * Includes full vehicle specs, tire sets summary, multi-line wrapped service
+ * titles, parts + part numbers, labor/parts/tax breakdown, notes, and an
+ * aspect-ratio-preserving receipt appendix.
+ */
 export async function exportServiceHistoryPDF(
   vehicle: Vehicle,
   records: MaintenanceRecord[],
+  tireSets: TireSet[] = [],
 ): Promise<void> {
   const { default: jsPDF } = await import('jspdf');
 
@@ -33,145 +56,214 @@ export async function exportServiceHistoryPDF(
     (a, b) => new Date(b.date).getTime() - new Date(a.date).getTime(),
   );
 
-  const totalSpend = sorted.reduce((s, r) => s + r.totalCost, 0);
+  const operatingSpend = sorted
+    .filter((r) => r.expenseType !== 'mod')
+    .reduce((s, r) => s + r.totalCost, 0);
+  const modsSpend = sorted
+    .filter((r) => r.expenseType === 'mod')
+    .reduce((s, r) => s + r.totalCost, 0);
 
-  const drawHeader = (pageNum: number, totalPages: number) => {
-    // Title
+  const drawHeader = (pageNum: number) => {
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(16);
+    doc.setFontSize(15);
     doc.setTextColor(20, 20, 20);
-    doc.text(`${vehicle.year} ${vehicle.make} ${vehicle.model}`, MARGIN, 18);
+    doc.text(`${vehicle.year} ${vehicle.make} ${vehicle.model} — Service Dossier`, MARGIN, 16);
 
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(8);
     doc.setTextColor(100, 100, 100);
-    const sub: string[] = [];
-    if (vehicle.trim) sub.push(vehicle.trim);
-    if (vehicle.vin) sub.push(`VIN: ${vehicle.vin}`);
-    sub.push(`Generated ${formatDate(new Date())}`);
-    doc.text(sub.join('  ·  '), MARGIN, 24);
+    const meta: string[] = [];
+    if (vehicle.trim) meta.push(vehicle.trim);
+    if (vehicle.engine) meta.push(vehicle.engine);
+    if (vehicle.vin) meta.push(`VIN: ${vehicle.vin}`);
+    meta.push(`Odo: ${formatOdometer(vehicle.currentOdometer, vehicle.units)}`);
+    meta.push(`Generated ${formatDate(new Date())}`);
+    doc.text(meta.join('  ·  '), MARGIN, 21.5);
+    doc.text(`Page ${pageNum}`, PAGE_W - MARGIN, 16, { align: 'right' });
 
-    // Page number
-    doc.text(`Page ${pageNum} of ${totalPages}`, PAGE_W - MARGIN, 24, { align: 'right' });
-
-    // Divider
-    doc.setDrawColor(220, 220, 220);
-    doc.setLineWidth(0.3);
-    doc.line(MARGIN, 27, PAGE_W - MARGIN, 27);
+    doc.setDrawColor(210, 210, 210);
+    doc.setLineWidth(0.35);
+    doc.line(MARGIN, 24.5, PAGE_W - MARGIN, 24.5);
   };
 
-  const drawColumnHeaders = (y: number) => {
+  let page = 1;
+  drawHeader(page);
+  let y = 30;
+
+  // Summary block
+  doc.setFillColor(246, 245, 243);
+  doc.roundedRect(MARGIN, y, CONTENT_W, 14, 2, 2, 'F');
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(8);
+  doc.setTextColor(60, 60, 60);
+  doc.text('RECORDS', MARGIN + 4, y + 5);
+  doc.text('MAINTENANCE + REPAIRS', MARGIN + 42, y + 5);
+  doc.text('MODS / UPGRADES', MARGIN + 100, y + 5);
+  doc.text('TOTAL', PAGE_W - MARGIN - 4, y + 5, { align: 'right' });
+
+  doc.setFontSize(10);
+  doc.setTextColor(20, 20, 20);
+  doc.text(String(sorted.length), MARGIN + 4, y + 10.5);
+  doc.text(formatCurrency(operatingSpend, vehicle.currency), MARGIN + 42, y + 10.5);
+  doc.text(formatCurrency(modsSpend, vehicle.currency), MARGIN + 100, y + 10.5);
+  doc.text(formatCurrency(operatingSpend + modsSpend, vehicle.currency), PAGE_W - MARGIN - 4, y + 10.5, {
+    align: 'right',
+  });
+  y += 19;
+
+  // Tire sets summary if present
+  if (tireSets.length > 0) {
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(7);
-    doc.setTextColor(130, 130, 130);
-    doc.text('REC', MARGIN + 1, y);
-    doc.text('SERVICE', MARGIN + COL_THUMB + 4, y);
-    doc.text('TOTAL', PAGE_W - MARGIN, y, { align: 'right' });
-    doc.setDrawColor(220, 220, 220);
-    doc.setLineWidth(0.2);
-    doc.line(MARGIN, y + 2, PAGE_W - MARGIN, y + 2);
-  };
-
-  // --- First pass: count pages ---
-  // Row height: 14mm if has thumb image, 10mm otherwise
-  const ROW_H_IMG = 14;
-  const ROW_H = 10;
-  const CONTENT_START = 32;
-  const COL_HEADER_H = 7;
-  const FOOTER_H = 14;
-  const CONTENT_H = PAGE_H - CONTENT_START - COL_HEADER_H - FOOTER_H;
-
-  let totalPages = 1;
-  let rowY = 0;
-  for (const r of sorted) {
-    const h = (r.receiptImage && r.receiptImage.startsWith('data:image')) ? ROW_H_IMG : ROW_H;
-    if (rowY + h > CONTENT_H) { totalPages++; rowY = 0; }
-    rowY += h;
+    doc.setFontSize(8.5);
+    doc.setTextColor(40, 40, 40);
+    doc.text('Tire Sets', MARGIN, y);
+    y += 4.5;
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8);
+    doc.setTextColor(80, 80, 80);
+    for (const set of tireSets) {
+      const km = getTireSetTotalKm(set, vehicle.currentOdometer);
+      const line = `${set.name} (${set.season}${set.size ? `, ${set.size}` : ''}) — ${formatOdometer(km, vehicle.units)}${set.mounted ? ' [MOUNTED]' : ''}${set.treadMm != null ? ` · ${set.treadMm} mm tread` : ''}`;
+      doc.text(line, MARGIN + 2, y);
+      y += 4.2;
+    }
+    y += 3;
   }
 
-  // --- Second pass: render ---
-  let page = 1;
-  drawHeader(page, totalPages);
-  let y = CONTENT_START + COL_HEADER_H;
-  drawColumnHeaders(CONTENT_START);
+  // Ledger header
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(7.5);
+  doc.setTextColor(110, 110, 110);
+  doc.text('SERVICE ENTRY / DETAILS', MARGIN, y);
+  doc.text('TOTAL', PAGE_W - MARGIN, y, { align: 'right' });
+  doc.setDrawColor(210, 210, 210);
+  doc.line(MARGIN, y + 1.8, PAGE_W - MARGIN, y + 1.8);
+  y += 5.5;
 
-  for (let i = 0; i < sorted.length; i++) {
-    const r = sorted[i];
-    const hasThumb = r.receiptImage?.startsWith('data:image');
-    const rowH = hasThumb ? ROW_H_IMG : ROW_H;
+  const receiptPages: MaintenanceRecord[] = [];
 
-    if (y + rowH > PAGE_H - FOOTER_H) {
+  for (const r of sorted) {
+    if (r.receiptImage?.startsWith('data:image')) {
+      receiptPages.push(r);
+    }
+
+    const titleLines = doc.splitTextToSize(r.title, CONTENT_W - 34);
+    const metaParts = [
+      formatDate(r.date),
+      formatOdometer(r.odometer, vehicle.units),
+      CATEGORY_LABELS[r.category],
+    ];
+    if (r.expenseType === 'mod') metaParts.push('MOD');
+    if (r.shop) metaParts.push(r.shop);
+    const metaLine = metaParts.join(' · ');
+
+    const costParts: string[] = [];
+    if (r.laborCost > 0) costParts.push(`Labor ${formatCurrency(r.laborCost, vehicle.currency)}`);
+    if (r.partsCost > 0) costParts.push(`Parts ${formatCurrency(r.partsCost, vehicle.currency)}`);
+    if (r.tax > 0) costParts.push(`Tax ${formatCurrency(r.tax, vehicle.currency)}`);
+
+    const partLines = (r.parts ?? []).map(
+      (p) => `• ${p.name}${p.partNumber ? ` (#${p.partNumber})` : ''} — ${formatCurrency(p.cost, vehicle.currency)}`,
+    );
+    const notesLines = r.notes ? doc.splitTextToSize(`Notes: ${r.notes}`, CONTENT_W - 4) : [];
+
+    const estH =
+      titleLines.length * 4.2 +
+      4 +
+      (costParts.length > 0 ? 3.8 : 0) +
+      partLines.length * 3.6 +
+      notesLines.length * 3.6 +
+      4.5;
+
+    if (y + estH > PAGE_H - FOOTER_H) {
       doc.addPage();
       page++;
-      drawHeader(page, totalPages);
-      y = CONTENT_START + COL_HEADER_H;
-      drawColumnHeaders(CONTENT_START);
+      drawHeader(page);
+      y = 30;
     }
 
-    // Thumbnail
-    if (hasThumb) {
-      try {
-        const thumbSize = ROW_H_IMG - 2;
-        doc.addImage(r.receiptImage!, 'JPEG', MARGIN, y + 1, thumbSize, thumbSize);
-      } catch { /* skip bad image */ }
-    } else if (r.receiptImage?.startsWith('data:application/pdf')) {
-      doc.setFont('helvetica', 'bold');
-      doc.setFontSize(6);
-      doc.setTextColor(0, 122, 255);
-      doc.text('PDF', MARGIN + 3, y + 6);
-      doc.setDrawColor(0, 122, 255);
-      doc.roundedRect(MARGIN + 0.5, y + 1, 12, 8, 1, 1);
-    }
-
-    // Info column
-    const infoX = MARGIN + COL_THUMB + 4;
+    // Title + Total
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(9);
+    doc.setFontSize(9.5);
     doc.setTextColor(20, 20, 20);
-    const titleLines = doc.splitTextToSize(r.title, COL_INFO);
-    doc.text(titleLines[0], infoX, y + 4.5);
+    doc.text(titleLines, MARGIN, y);
+    doc.text(formatCurrency(r.totalCost, vehicle.currency), PAGE_W - MARGIN, y, { align: 'right' });
+    y += titleLines.length * 4.2;
 
+    // Meta line
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(7.5);
-    doc.setTextColor(100, 100, 100);
-    const subParts = [formatDate(r.date), formatOdometer(r.odometer)];
-    if (r.shop) subParts.push(r.shop);
-    doc.text(subParts.join(' · '), infoX, y + 8.5);
+    doc.setTextColor(95, 95, 95);
+    doc.text(metaLine, MARGIN, y);
+    y += 3.8;
 
-    // Cost
-    if (r.totalCost > 0) {
-      doc.setFont('helvetica', 'bold');
-      doc.setFontSize(9);
-      doc.setTextColor(20, 20, 20);
-      doc.text(formatCurrency(r.totalCost), PAGE_W - MARGIN, y + 4.5, { align: 'right' });
+    if (costParts.length > 0) {
+      doc.setFontSize(7);
+      doc.setTextColor(120, 120, 120);
+      doc.text(costParts.join('  ·  '), MARGIN, y);
+      y += 3.6;
     }
 
-    // Row separator
-    doc.setDrawColor(235, 235, 235);
-    doc.setLineWidth(0.2);
-    doc.line(MARGIN, y + rowH, PAGE_W - MARGIN, y + rowH);
+    if (partLines.length > 0) {
+      doc.setFontSize(7.3);
+      doc.setTextColor(55, 55, 55);
+      for (const pl of partLines) {
+        doc.text(pl, MARGIN + 2, y);
+        y += 3.6;
+      }
+    }
 
-    y += rowH;
+    if (notesLines.length > 0) {
+      doc.setFontSize(7.3);
+      doc.setTextColor(90, 90, 90);
+      doc.text(notesLines, MARGIN + 2, y);
+      y += notesLines.length * 3.6;
+    }
+
+    doc.setDrawColor(232, 232, 232);
+    doc.setLineWidth(0.2);
+    doc.line(MARGIN, y + 1, PAGE_W - MARGIN, y + 1);
+    y += 4.5;
   }
 
-  // Footer on last page
-  doc.setDrawColor(200, 200, 200);
-  doc.setLineWidth(0.3);
-  doc.line(MARGIN, PAGE_H - FOOTER_H, PAGE_W - MARGIN, PAGE_H - FOOTER_H);
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(8);
-  doc.setTextColor(100, 100, 100);
-  doc.text(
-    `${sorted.length} record${sorted.length !== 1 ? 's' : ''}  ·  Total spend: ${formatCurrency(totalSpend)}`,
-    MARGIN,
-    PAGE_H - FOOTER_H + 5,
-  );
-  doc.setFontSize(7);
-  doc.text('Generated by MotoTrack', PAGE_W - MARGIN, PAGE_H - FOOTER_H + 5, { align: 'right' });
+  // Receipt Appendix (aspect-ratio-preserving)
+  for (const r of receiptPages) {
+    doc.addPage();
+    page++;
+    drawHeader(page);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(10);
+    doc.setTextColor(20, 20, 20);
+    doc.text(`Receipt: ${r.title}`, MARGIN, 31);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8);
+    doc.setTextColor(100, 100, 100);
+    doc.text(`${formatDate(r.date)} · ${formatOdometer(r.odometer, vehicle.units)} · ${formatCurrency(r.totalCost, vehicle.currency)}`, MARGIN, 36);
 
-  // Share / download
+    try {
+      const dims = await getImageDimensions(r.receiptImage!);
+      const maxW = CONTENT_W;
+      const maxH = PAGE_H - 42 - FOOTER_H;
+      if (dims) {
+        const ratio = Math.min(maxW / dims.w, maxH / dims.h, 1);
+        const drawW = dims.w * ratio;
+        const drawH = dims.h * ratio;
+        doc.addImage(
+          r.receiptImage!,
+          detectImageFormat(r.receiptImage!),
+          MARGIN + (maxW - drawW) / 2,
+          42,
+          drawW,
+          drawH,
+        );
+      }
+    } catch {
+      doc.text('Receipt image could not be embedded.', MARGIN, 50);
+    }
+  }
+
   const pdfBlob = new Blob([doc.output('arraybuffer')], { type: 'application/pdf' });
-  const safeName = `${vehicle.make}-${vehicle.model}-service-history.pdf`
+  const safeName = `${vehicle.year}-${vehicle.make}-${vehicle.model}-service-dossier.pdf`
     .toLowerCase()
     .replace(/\s+/g, '-');
   await shareOrDownload(pdfBlob, safeName);

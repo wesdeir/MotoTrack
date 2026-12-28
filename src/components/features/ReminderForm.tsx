@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
 import Modal from '../ui/Modal';
 import Button from '../ui/Button';
-import { FormField, Input, Textarea } from '../ui/FormField';
+import { FormField, Input, Select, Textarea } from '../ui/FormField';
 import ConfirmDialog from '../ui/ConfirmDialog';
 import {
   CATEGORY_LIST,
@@ -11,14 +11,14 @@ import {
   type Reminder,
   type ReminderWithStatus,
 } from '../../models';
+import { formatInputDate, parseLocalDate } from '../../utils/formatters';
 
-const MODE_LABELS: Record<ReminderMode, string> = {
-  km: 'Mileage',
-  months: 'Time',
-  date: 'Date',
-};
-import { CATEGORY_EMOJI } from '../../utils/categoryEmoji';
-import { formatInputDate } from '../../utils/formatters';
+const MODE_LABELS: { value: ReminderMode; label: string }[] = [
+  { value: 'both', label: 'km + Time' },
+  { value: 'km', label: 'Mileage' },
+  { value: 'months', label: 'Months' },
+  { value: 'date', label: 'Date' },
+];
 
 interface Props {
   isOpen: boolean;
@@ -49,9 +49,9 @@ function emptyForm(vehicleId: string, odo: number): FormState {
     vehicleId,
     serviceType: 'oil-change',
     title: CATEGORY_LABELS['oil-change'],
-    mode: 'km',
-    intervalKm: 5000,
-    intervalMonths: '',
+    mode: 'both',
+    intervalKm: 6000,
+    intervalMonths: 6,
     dueDate: '',
     lastServiceOdometer: odo || '',
     lastServiceDate: formatInputDate(new Date()),
@@ -61,15 +61,19 @@ function emptyForm(vehicleId: string, odo: number): FormState {
 }
 
 export default function ReminderForm({
-  isOpen, reminder, vehicleId, currentOdometer, onSave, onDelete, onClose,
+  isOpen,
+  reminder,
+  vehicleId,
+  currentOdometer,
+  onSave,
+  onDelete,
+  onClose,
 }: Props) {
   const [form, setForm] = useState<FormState>(() => emptyForm(vehicleId, currentOdometer));
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
 
-  // Track previous isOpen to detect the open transition only — prevents form
-  // reset mid-session when currentOdometer updates via a background DB write.
   const prevOpenRef = useRef(false);
   useEffect(() => {
     const justOpened = isOpen && !prevOpenRef.current;
@@ -85,8 +89,10 @@ export default function ReminderForm({
         intervalKm: reminder.intervalKm ?? '',
         intervalMonths: reminder.intervalMonths ?? '',
         dueDate: reminder.dueDate ? formatInputDate(reminder.dueDate) : '',
-        lastServiceOdometer: reminder.lastServiceOdometer ?? '',
-        lastServiceDate: reminder.lastServiceDate ? formatInputDate(reminder.lastServiceDate) : '',
+        lastServiceOdometer: reminder.lastServiceOdometer ?? currentOdometer,
+        lastServiceDate: reminder.lastServiceDate
+          ? formatInputDate(reminder.lastServiceDate)
+          : formatInputDate(new Date()),
         isActive: reminder.isActive,
         notes: reminder.notes ?? '',
       });
@@ -101,28 +107,16 @@ export default function ReminderForm({
     setErrors((e) => ({ ...e, [key]: '' }));
   };
 
-  const selectCategory = (cat: MaintenanceCategory) => {
-    setForm((p) => ({
-      ...p,
-      serviceType: cat,
-      title: p.title === CATEGORY_LABELS[p.serviceType] ? CATEGORY_LABELS[cat] : p.title,
-    }));
-  };
-
   const validate = (): boolean => {
     const errs: Record<string, string> = {};
     if (!form.title.trim()) errs.title = 'Title is required';
-    if (form.mode === 'km') {
-      if (!form.intervalKm || Number(form.intervalKm) <= 0) errs.intervalKm = 'Enter interval';
-      if (form.lastServiceOdometer === '' || Number(form.lastServiceOdometer) < 0) errs.lastServiceOdometer = 'Enter last service km';
+    if (form.mode === 'km' || form.mode === 'both') {
+      if (!form.intervalKm || Number(form.intervalKm) <= 0) errs.intervalKm = 'Enter km interval';
     }
-    if (form.mode === 'months') {
-      if (!form.intervalMonths || Number(form.intervalMonths) <= 0) errs.intervalMonths = 'Enter interval';
-      if (!form.lastServiceDate) errs.lastServiceDate = 'Enter last service date';
+    if (form.mode === 'months' || form.mode === 'both') {
+      if (!form.intervalMonths || Number(form.intervalMonths) <= 0) errs.intervalMonths = 'Enter months';
     }
-    if (form.mode === 'date') {
-      if (!form.dueDate) errs.dueDate = 'Enter due date';
-    }
+    if (form.mode === 'date' && !form.dueDate) errs.dueDate = 'Enter due date';
     setErrors(errs);
     return Object.keys(errs).length === 0;
   };
@@ -136,11 +130,18 @@ export default function ReminderForm({
         serviceType: form.serviceType,
         title: form.title.trim(),
         mode: form.mode,
-        intervalKm: form.mode === 'km' && form.intervalKm !== '' ? Number(form.intervalKm) : undefined,
-        intervalMonths: form.mode === 'months' && form.intervalMonths !== '' ? Number(form.intervalMonths) : undefined,
-        dueDate: form.mode === 'date' && form.dueDate ? new Date(form.dueDate) : undefined,
-        lastServiceOdometer: form.lastServiceOdometer !== '' ? Number(form.lastServiceOdometer) : undefined,
-        lastServiceDate: form.lastServiceDate ? new Date(form.lastServiceDate) : undefined,
+        intervalKm:
+          (form.mode === 'km' || form.mode === 'both') && form.intervalKm !== ''
+            ? Number(form.intervalKm)
+            : undefined,
+        intervalMonths:
+          (form.mode === 'months' || form.mode === 'both') && form.intervalMonths !== ''
+            ? Number(form.intervalMonths)
+            : undefined,
+        dueDate: form.mode === 'date' && form.dueDate ? parseLocalDate(form.dueDate) : undefined,
+        lastServiceOdometer:
+          form.lastServiceOdometer !== '' ? Number(form.lastServiceOdometer) : undefined,
+        lastServiceDate: form.lastServiceDate ? parseLocalDate(form.lastServiceDate) : undefined,
         isActive: form.isActive,
         notes: form.notes.trim() || undefined,
       });
@@ -152,108 +153,82 @@ export default function ReminderForm({
   return (
     <>
       <Modal isOpen={isOpen} onClose={onClose} title={reminder ? 'Edit Reminder' : 'Add Reminder'}>
-        <div className="px-5 py-4 space-y-4 pb-24">
-
-          {/* Service type chips */}
-          <div>
-            <p className="text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">Service Type</p>
-            <div className="grid grid-cols-3 gap-2">
-              {CATEGORY_LIST.map((c) => (
-                <button
-                  key={c.value}
-                  type="button"
-                  onClick={() => selectCategory(c.value)}
-                  className={`py-2 px-2 rounded-xl text-[11px] font-semibold text-center transition-colors flex items-center gap-1 ${
-                    form.serviceType === c.value
-                      ? 'bg-ios-blue text-white'
-                      : 'bg-white/40 backdrop-blur-sm border border-white/60 dark:bg-white/[0.07] dark:border-white/[0.10] text-gray-700 dark:text-gray-300 active:bg-white/60'
-                  }`}
-                >
-                  <span className="flex-shrink-0">{CATEGORY_EMOJI[c.value]}</span>
-                  <span className="truncate">{c.label}</span>
-                </button>
-              ))}
-            </div>
+        <div className="p-4 space-y-3 pb-6">
+          <div className="grid grid-cols-2 gap-3">
+            <FormField label="Category">
+              <Select
+                value={form.serviceType}
+                onChange={(e) => {
+                  const cat = e.target.value as MaintenanceCategory;
+                  setForm((p) => ({
+                    ...p,
+                    serviceType: cat,
+                    title: p.title === CATEGORY_LABELS[p.serviceType] ? CATEGORY_LABELS[cat] : p.title,
+                  }));
+                }}
+                options={CATEGORY_LIST}
+              />
+            </FormField>
+            <FormField label="Track By">
+              <Select
+                value={form.mode}
+                onChange={(e) => set('mode', e.target.value as ReminderMode)}
+                options={MODE_LABELS}
+              />
+            </FormField>
           </div>
 
           <FormField label="Title" error={errors.title} required>
             <Input
               value={form.title}
               onChange={(e) => set('title', e.target.value)}
-              placeholder="Reminder name…"
+              placeholder="Reminder name..."
             />
           </FormField>
 
-          {/* Mode segmented control */}
-          <div>
-            <p className="text-sm font-medium text-gray-700 dark:text-gray-300 mb-1.5">Track By</p>
-            <div className="flex gap-1 p-1 bg-white/30 backdrop-blur-sm border border-white/60 dark:bg-white/[0.07] dark:border-white/[0.10] rounded-xl">
-              {(['km', 'months', 'date'] as ReminderMode[]).map((m) => (
-                <button
-                  key={m}
-                  type="button"
-                  onClick={() => set('mode', m)}
-                  className={`flex-1 py-2 text-sm font-semibold rounded-lg transition-colors ${
-                    form.mode === m
-                      ? 'bg-white/80 dark:bg-white/[0.15] text-black dark:text-white shadow-glass'
-                      : 'text-ios-gray dark:text-gray-400'
-                  }`}
-                >
-                  {MODE_LABELS[m]}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {form.mode === 'km' && (
-            <>
-              <FormField label="Service Interval (km)" error={errors.intervalKm} required>
+          {(form.mode === 'km' || form.mode === 'both') && (
+            <div className="grid grid-cols-2 gap-3">
+              <FormField label="Interval (km)" error={errors.intervalKm} required>
                 <Input
                   type="number"
                   value={form.intervalKm}
                   onChange={(e) => set('intervalKm', e.target.value === '' ? '' : Number(e.target.value))}
-                  placeholder="5000"
-                  min={0}
-                />
-              </FormField>
-              <FormField label="Last Service (km)" error={errors.lastServiceOdometer} required>
-                <Input
-                  type="number"
-                  value={form.lastServiceOdometer}
-                  onChange={(e) => set('lastServiceOdometer', e.target.value === '' ? '' : Number(e.target.value))}
-                  placeholder="211000"
-                  min={0}
-                />
-              </FormField>
-              <FormField label="Last Service Date" hint="Optional — used to estimate due date">
-                <Input
-                  type="date"
-                  value={form.lastServiceDate}
-                  onChange={(e) => set('lastServiceDate', e.target.value)}
-                />
-              </FormField>
-            </>
-          )}
-
-          {form.mode === 'months' && (
-            <>
-              <FormField label="Service Interval (months)" error={errors.intervalMonths} required>
-                <Input
-                  type="number"
-                  value={form.intervalMonths}
-                  onChange={(e) => set('intervalMonths', e.target.value === '' ? '' : Number(e.target.value))}
-                  placeholder="12"
                   min={1}
                 />
               </FormField>
-              <FormField label="Last Service Date" error={errors.lastServiceDate} required>
+              <FormField label="Last Service (km)">
+                <Input
+                  type="number"
+                  value={form.lastServiceOdometer}
+                  onChange={(e) =>
+                    set('lastServiceOdometer', e.target.value === '' ? '' : Number(e.target.value))
+                  }
+                  min={0}
+                />
+              </FormField>
+            </div>
+          )}
+
+          {(form.mode === 'months' || form.mode === 'both') && (
+            <div className="grid grid-cols-2 gap-3">
+              <FormField label="Interval (months)" error={errors.intervalMonths} required>
+                <Input
+                  type="number"
+                  value={form.intervalMonths}
+                  onChange={(e) =>
+                    set('intervalMonths', e.target.value === '' ? '' : Number(e.target.value))
+                  }
+                  min={1}
+                />
+              </FormField>
+              <FormField label="Last Service Date">
                 <Input
                   type="date"
                   value={form.lastServiceDate}
                   onChange={(e) => set('lastServiceDate', e.target.value)}
                 />
               </FormField>
-            </>
+            </div>
           )}
 
           {form.mode === 'date' && (
@@ -266,23 +241,29 @@ export default function ReminderForm({
             </FormField>
           )}
 
+          {form.mode === 'both' && (
+            <p className="text-[11px] font-mono text-ios-blue">
+              Triggers whichever comes first — mileage OR time.
+            </p>
+          )}
+
           <FormField label="Notes">
             <Textarea
               value={form.notes}
               onChange={(e) => set('notes', e.target.value)}
-              placeholder="e.g. Use Valvoline 5W-20"
+              placeholder="Oil weight, part number, specs..."
             />
           </FormField>
 
-          <div className="pt-2 space-y-3">
+          <div className="flex gap-2 pt-1">
+            {reminder && (
+              <Button onClick={() => setConfirmDelete(true)} variant="danger" size="lg">
+                Delete
+              </Button>
+            )}
             <Button onClick={handleSubmit} fullWidth loading={saving} size="lg">
               {reminder ? 'Save Changes' : 'Add Reminder'}
             </Button>
-            {reminder && (
-              <Button onClick={() => setConfirmDelete(true)} variant="danger" fullWidth size="lg">
-                Delete Reminder
-              </Button>
-            )}
           </div>
         </div>
       </Modal>
@@ -290,7 +271,7 @@ export default function ReminderForm({
       <ConfirmDialog
         isOpen={confirmDelete}
         title="Delete Reminder?"
-        message="This cannot be undone."
+        message="This removes the reminder from your schedule."
         confirmLabel="Delete"
         onConfirm={async () => {
           setConfirmDelete(false);

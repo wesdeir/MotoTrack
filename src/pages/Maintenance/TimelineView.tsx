@@ -1,161 +1,49 @@
 import { useMemo } from 'react';
 import { Droplets, Wrench, Paperclip } from 'lucide-react';
 import { format } from 'date-fns';
-import type { MaintenanceRecord, FuelRecord } from '../../models';
+import type { MaintenanceRecord, FuelRecord, Vehicle } from '../../models';
 import {
   formatDateShort,
   formatOdometer,
   formatCurrency,
-  formatLitres,
-  formatLPer100km,
+  formatFuelVolume,
+  formatEconomy,
 } from '../../utils/formatters';
-import { CATEGORY_EMOJI } from '../../utils/categoryEmoji';
+import { CategoryIcon } from '../../utils/categoryIcon';
 import EmptyState from '../../components/ui/EmptyState';
 
-// ---------------------------------------------------------------------------
-// Types
-// ---------------------------------------------------------------------------
-
-type TimelineEntryMaintenance = {
-  type: 'maintenance';
-  id: string;
-  date: Date;
-  record: MaintenanceRecord;
-};
-
-type TimelineEntryFuel = {
-  type: 'fuel';
-  id: string;
-  date: Date;
-  record: FuelRecord;
-};
-
-type TimelineEntry = TimelineEntryMaintenance | TimelineEntryFuel;
+type TimelineEntry =
+  | { type: 'maintenance'; id: string; date: Date; record: MaintenanceRecord }
+  | { type: 'fuel'; id: string; date: Date; record: FuelRecord };
 
 type MonthGroup = {
-  key: string;    // "2025-05"
-  label: string;  // "May 2025"
+  key: string;
+  label: string;
   entries: TimelineEntry[];
 };
 
-// ---------------------------------------------------------------------------
-// TimelineRow
-// ---------------------------------------------------------------------------
-
-interface RowProps {
-  entry: TimelineEntry;
-  isLast: boolean;
-  onEditMaintenance: (r: MaintenanceRecord) => void;
-  onViewReceipt?: (r: MaintenanceRecord) => void;
-}
-
-function TimelineRow({ entry, isLast, onEditMaintenance, onViewReceipt }: RowProps) {
-  const isMaintenance = entry.type === 'maintenance';
-
-  const dot = isMaintenance ? (
-    <div className="w-8 h-8 rounded-full bg-blue-50 dark:bg-ios-blue/10 flex items-center justify-center text-base flex-shrink-0 z-10">
-      {CATEGORY_EMOJI[entry.record.category]}
-    </div>
-  ) : (
-    <div className="w-8 h-8 rounded-full bg-green-50 dark:bg-ios-green/10 flex items-center justify-center flex-shrink-0 z-10">
-      <Droplets size={16} className="text-ios-green" />
-    </div>
-  );
-
-  const content = isMaintenance ? (
-    <button
-      onClick={() => onEditMaintenance(entry.record)}
-      className="w-full text-left active:bg-white/40 dark:active:bg-white/[0.05] rounded-xl -mx-1 px-1 transition-colors"
-    >
-      <div className="flex items-start justify-between gap-2">
-        <div className="flex-1 min-w-0">
-          <p className="text-[15px] font-semibold text-black dark:text-white leading-snug">
-            {entry.record.title}
-          </p>
-          <p className="text-xs text-ios-gray dark:text-gray-400 mt-0.5">
-            {formatDateShort(entry.record.date)} · {formatOdometer(entry.record.odometer)}
-            {entry.record.shop ? ` · ${entry.record.shop}` : ''}
-          </p>
-        </div>
-        <div className="flex items-center gap-1.5 flex-shrink-0 mt-0.5">
-          {entry.record.totalCost > 0 && (
-            <span className="text-[13px] font-semibold text-black dark:text-white">
-              {formatCurrency(entry.record.totalCost)}
-            </span>
-          )}
-          {entry.record.receiptImage && (
-            <button
-              onClick={(e) => { e.stopPropagation(); onViewReceipt?.(entry.record); }}
-              className="p-1 -mr-1"
-              aria-label="View receipt"
-            >
-              <Paperclip size={13} className="text-ios-blue" />
-            </button>
-          )}
-        </div>
-      </div>
-    </button>
-  ) : (
-    <div>
-      <div className="flex items-start justify-between gap-2">
-        <div className="flex-1 min-w-0">
-          <p className="text-[15px] font-semibold text-black dark:text-white leading-snug">
-            {formatLitres(entry.record.litres)} · {formatCurrency(entry.record.totalCost)}
-            {!entry.record.fullTank && (
-              <span className="ml-1.5 text-xs font-normal text-ios-gray">(partial)</span>
-            )}
-          </p>
-          <p className="text-xs text-ios-gray dark:text-gray-400 mt-0.5">
-            {formatDateShort(entry.record.date)} · {formatOdometer(entry.record.odometer)}
-          </p>
-        </div>
-        {entry.record.lPer100km != null && (
-          <span className="text-[13px] font-semibold text-ios-blue flex-shrink-0 mt-0.5">
-            {formatLPer100km(entry.record.lPer100km)}
-          </span>
-        )}
-      </div>
-    </div>
-  );
-
-  return (
-    <div className="flex px-4 py-0">
-      {/* Left column: dot + connector line */}
-      <div className="relative flex flex-col items-center mr-3 flex-shrink-0">
-        <div className="mt-3">{dot}</div>
-        {/* Line grows to fill row height — hidden on last entry of each group */}
-        {!isLast && (
-          <div className="w-px flex-1 bg-gray-200 dark:bg-white/[0.08] mt-1" />
-        )}
-      </div>
-
-      {/* Right column: entry content */}
-      <div className="flex-1 pb-3 pt-3 min-w-0">
-        {content}
-      </div>
-    </div>
-  );
-}
-
-// ---------------------------------------------------------------------------
-// TimelineView
-// ---------------------------------------------------------------------------
-
 interface TimelineViewProps {
+  vehicle?: Vehicle | null;
   maintenanceRecords: MaintenanceRecord[];
   fuelRecords: FuelRecord[];
   onEditMaintenance: (r: MaintenanceRecord) => void;
+  onEditFuel?: (r: FuelRecord) => void;
   onViewReceipt?: (r: MaintenanceRecord) => void;
 }
 
 export default function TimelineView({
+  vehicle,
   maintenanceRecords,
   fuelRecords,
   onEditMaintenance,
+  onEditFuel,
   onViewReceipt,
 }: TimelineViewProps) {
+  const units = vehicle?.units ?? 'km';
+  const fuelUnits = vehicle?.fuelUnits ?? 'litres';
+  const currency = vehicle?.currency ?? 'CAD';
+
   const groups: MonthGroup[] = useMemo(() => {
-    // Merge both record types into a single discriminated array
     const all: TimelineEntry[] = [
       ...maintenanceRecords.map((r) => ({
         type: 'maintenance' as const,
@@ -171,10 +59,8 @@ export default function TimelineView({
       })),
     ];
 
-    // Sort newest-first
     all.sort((a, b) => b.date.getTime() - a.date.getTime());
 
-    // Group by "YYYY-MM"
     const map = new Map<string, TimelineEntry[]>();
     for (const entry of all) {
       const y = entry.date.getFullYear();
@@ -185,7 +71,6 @@ export default function TimelineView({
       map.set(key, bucket);
     }
 
-    // Convert to MonthGroup array (order preserved — Map maintains insertion order)
     return Array.from(map.entries()).map(([key, entries]) => {
       const [year, month] = key.split('-');
       const d = new Date(Number(year), Number(month) - 1, 1);
@@ -198,7 +83,7 @@ export default function TimelineView({
       <EmptyState
         icon={Wrench}
         title="No history yet"
-        description="Your maintenance and fuel records will appear here as a timeline."
+        description="Your maintenance and fuel records will appear here."
       />
     );
   }
@@ -207,25 +92,102 @@ export default function TimelineView({
     <div className="py-2">
       {groups.map((group) => (
         <div key={group.key}>
-          {/* Month separator */}
-          <div className="flex items-center gap-3 px-4 py-3">
-            <div className="h-px flex-1 bg-gray-200 dark:bg-white/[0.08]" />
-            <span className="text-xs font-semibold text-ios-gray dark:text-gray-400 flex-shrink-0 uppercase tracking-wide">
+          <div className="flex items-center gap-3 px-2 py-2.5">
+            <div className="h-px flex-1 bg-stone-200 dark:bg-[#2a1f16]" />
+            <span className="text-[11px] font-mono font-bold text-stone-500 uppercase tracking-wider flex-shrink-0">
               {group.label}
             </span>
-            <div className="h-px flex-1 bg-gray-200 dark:bg-white/[0.08]" />
+            <div className="h-px flex-1 bg-stone-200 dark:bg-[#2a1f16]" />
           </div>
 
-          {/* Entries */}
-          {group.entries.map((entry, i) => (
-            <TimelineRow
-              key={entry.id}
-              entry={entry}
-              isLast={i === group.entries.length - 1}
-              onEditMaintenance={onEditMaintenance}
-              onViewReceipt={onViewReceipt}
-            />
-          ))}
+          {group.entries.map((entry, i) => {
+            const isLast = i === group.entries.length - 1;
+            const isMaint = entry.type === 'maintenance';
+            return (
+              <div key={entry.id} className="flex px-2">
+                <div className="relative flex flex-col items-center mr-3 flex-shrink-0">
+                  <div
+                    className={`mt-2.5 w-8 h-8 rounded-full flex items-center justify-center z-10 border ${
+                      isMaint
+                        ? 'bg-stone-100 border-stone-200 dark:bg-[#1a140f] dark:border-[#3a2b1d]'
+                        : 'bg-emerald-50 border-emerald-200 dark:bg-emerald-950/40 dark:border-emerald-500/35'
+                    }`}
+                  >
+                    {isMaint ? (
+                      <CategoryIcon category={entry.record.category} size={15} className="text-ios-blue" />
+                    ) : (
+                      <Droplets size={15} className="text-ios-green" />
+                    )}
+                  </div>
+                  {!isLast && <div className="w-px flex-1 bg-stone-200 dark:bg-[#2a1f16] mt-1" />}
+                </div>
+
+                <div className="flex-1 pb-2.5 pt-2 min-w-0 flex items-start gap-2">
+                  {isMaint ? (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => onEditMaintenance(entry.record)}
+                        className="flex-1 min-w-0 text-left rounded-xl px-1.5 py-1 hover:bg-stone-100 dark:hover:bg-[#1a140f] transition-colors"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <p className="text-sm font-semibold text-stone-900 dark:text-amber-50 leading-snug">
+                              {entry.record.title}
+                            </p>
+                            <p className="text-xs font-mono text-stone-500 dark:text-stone-400 tabular-nums mt-0.5 truncate">
+                              {formatDateShort(entry.record.date)} · {formatOdometer(entry.record.odometer, units)}
+                              {entry.record.shop ? ` · ${entry.record.shop}` : ''}
+                            </p>
+                          </div>
+                          {entry.record.totalCost > 0 && (
+                            <span className="text-xs font-mono font-bold text-stone-900 dark:text-s2k-bright tabular-nums flex-shrink-0">
+                              {formatCurrency(entry.record.totalCost, currency)}
+                            </span>
+                          )}
+                        </div>
+                      </button>
+                      {entry.record.receiptImage && onViewReceipt && (
+                        <button
+                          type="button"
+                          onClick={() => onViewReceipt(entry.record)}
+                          className="p-2 text-ios-blue hover:bg-ios-blue/10 rounded-lg flex-shrink-0"
+                          aria-label="View receipt"
+                        >
+                          <Paperclip size={14} />
+                        </button>
+                      )}
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => onEditFuel?.(entry.record)}
+                      className="flex-1 min-w-0 text-left rounded-xl px-1.5 py-1 hover:bg-stone-100 dark:hover:bg-[#1a140f] transition-colors"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <p className="text-sm font-semibold font-mono text-stone-900 dark:text-amber-50 tabular-nums">
+                            {formatFuelVolume(entry.record.litres, fuelUnits)} · {formatCurrency(entry.record.totalCost, currency)}
+                            {!entry.record.fullTank && (
+                              <span className="ml-1.5 text-[10px] font-bold uppercase text-stone-400">partial</span>
+                            )}
+                          </p>
+                          <p className="text-xs font-mono text-stone-500 dark:text-stone-400 tabular-nums mt-0.5">
+                            {formatDateShort(entry.record.date)} · {formatOdometer(entry.record.odometer, units)}
+                          </p>
+                        </div>
+                        {entry.record.lPer100km != null && (
+                          <span className="text-xs font-mono font-bold text-ios-blue tabular-nums flex-shrink-0">
+                            {formatEconomy(entry.record.lPer100km, units, fuelUnits)}
+                          </span>
+                        )}
+                      </div>
+                    </button>
+                  )}
+                </div>
+              </div>
+            );
+          })}
         </div>
       ))}
     </div>

@@ -1,6 +1,11 @@
 import { Loader2 } from 'lucide-react';
 import { FormField, Input, Select } from '../ui/FormField';
-import { CURRENCY_OPTIONS, type VehicleForm } from '../../utils/vehicleForm';
+import {
+  CURRENCY_OPTIONS,
+  DISTANCE_UNIT_OPTIONS,
+  FUEL_UNIT_OPTIONS,
+  type VehicleForm,
+} from '../../utils/vehicleForm';
 
 interface Props {
   form: VehicleForm;
@@ -8,18 +13,22 @@ interface Props {
   setField: <K extends keyof VehicleForm>(key: K, val: VehicleForm[K]) => void;
   decoding: boolean;
   onDecodeVin: () => void;
-  /** Optional — when provided, shows a "Look up" button next to Tank Size that
-   *  queries EPA using the current year/make/model. */
   lookingUpTank?: boolean;
   onLookupTankSize?: () => void;
 }
 
 export default function VehicleFormFields({
-  form, errors, setField, decoding, onDecodeVin,
-  lookingUpTank = false, onLookupTankSize,
+  form,
+  errors,
+  setField,
+  decoding,
+  onDecodeVin,
+  lookingUpTank = false,
+  onLookupTankSize,
 }: Props) {
   const canLookupTank =
     !!onLookupTankSize && !!form.year && !!form.make.trim() && !!form.model.trim();
+
   return (
     <>
       <div className="grid grid-cols-2 gap-3">
@@ -27,7 +36,7 @@ export default function VehicleFormFields({
           <Input
             value={form.nickname}
             onChange={(e) => setField('nickname', e.target.value)}
-            placeholder="e.g. My Civic"
+            placeholder="e.g. Civic SiR"
           />
         </FormField>
         <FormField label="Year" error={errors.year} required>
@@ -62,9 +71,9 @@ export default function VehicleFormFields({
             type="button"
             onClick={onDecodeVin}
             disabled={form.vin.length < 17 || decoding}
-            className="px-3 py-2 rounded-xl bg-ios-blue text-white text-sm font-semibold disabled:opacity-40 flex-shrink-0 flex items-center gap-1.5"
+            className="px-3 py-2 rounded-xl bg-ios-blue text-[#140d06] text-sm font-bold disabled:opacity-40 flex-shrink-0 flex items-center gap-1.5"
           >
-            {decoding ? <Loader2 size={14} className="animate-spin" /> : null}
+            {decoding && <Loader2 size={14} className="animate-spin" />}
             Decode
           </button>
         </div>
@@ -72,10 +81,10 @@ export default function VehicleFormFields({
 
       <div className="grid grid-cols-2 gap-3">
         <FormField label="Trim">
-          <Input value={form.trim} onChange={(e) => setField('trim', e.target.value)} placeholder="Optional" />
+          <Input value={form.trim} onChange={(e) => setField('trim', e.target.value)} placeholder="SiR (EP3)" />
         </FormField>
         <FormField label="Engine">
-          <Input value={form.engine} onChange={(e) => setField('engine', e.target.value)} placeholder="Optional" />
+          <Input value={form.engine} onChange={(e) => setField('engine', e.target.value)} placeholder="K20A3 2.0L" />
         </FormField>
       </div>
 
@@ -85,7 +94,7 @@ export default function VehicleFormFields({
             type="number"
             value={form.currentOdometer}
             onChange={(e) => setField('currentOdometer', e.target.value === '' ? '' : Number(e.target.value))}
-            placeholder="150000"
+            placeholder="314000"
             min={0}
           />
         </FormField>
@@ -106,22 +115,38 @@ export default function VehicleFormFields({
                 onClick={onLookupTankSize}
                 disabled={!canLookupTank || lookingUpTank}
                 title="Look up tank size from EPA"
-                className="px-2.5 rounded-xl bg-ios-blue text-white text-xs font-semibold disabled:opacity-40 flex-shrink-0 flex items-center"
+                className="px-2.5 rounded-xl bg-ios-blue text-[#140d06] text-xs font-bold disabled:opacity-40 flex-shrink-0 flex items-center"
               >
-                {lookingUpTank ? <Loader2 size={12} className="animate-spin" /> : 'Look up'}
+                {lookingUpTank ? <Loader2 size={12} className="animate-spin" /> : 'Lookup'}
               </button>
             )}
           </div>
         </FormField>
       </div>
 
-      <FormField label="Currency">
-        <Select
-          value={form.currency}
-          onChange={(e) => setField('currency', e.target.value as VehicleForm['currency'])}
-          options={CURRENCY_OPTIONS}
-        />
-      </FormField>
+      <div className="grid grid-cols-3 gap-2">
+        <FormField label="Distance">
+          <Select
+            value={form.units}
+            onChange={(e) => setField('units', e.target.value as VehicleForm['units'])}
+            options={DISTANCE_UNIT_OPTIONS}
+          />
+        </FormField>
+        <FormField label="Fuel">
+          <Select
+            value={form.fuelUnits}
+            onChange={(e) => setField('fuelUnits', e.target.value as VehicleForm['fuelUnits'])}
+            options={FUEL_UNIT_OPTIONS}
+          />
+        </FormField>
+        <FormField label="Currency">
+          <Select
+            value={form.currency}
+            onChange={(e) => setField('currency', e.target.value as VehicleForm['currency'])}
+            options={CURRENCY_OPTIONS}
+          />
+        </FormField>
+      </div>
     </>
   );
 }

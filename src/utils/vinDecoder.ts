@@ -6,42 +6,65 @@ export interface DecodedVin {
   engine?: string;
 }
 
+const VIN_RE = /^[A-HJ-NPR-Z0-9]{17}$/;
+const FETCH_TIMEOUT_MS = 10_000;
+const MAX_FIELD_LEN = 80;
+
 // Module-level cache — prevents duplicate network requests for the same VIN
 const vinCache = new Map<string, DecodedVin | null>();
 
+function cleanField(v: unknown): string | undefined {
+  if (typeof v !== 'string') return undefined;
+  const trimmed = v.trim();
+  return trimmed ? trimmed.slice(0, MAX_FIELD_LEN) : undefined;
+}
+
 export async function decodeVin(vin: string): Promise<DecodedVin | null> {
-  if (vinCache.has(vin)) return vinCache.get(vin) ?? null;
+  const normalized = vin.trim().toUpperCase();
+  if (!VIN_RE.test(normalized)) return null;
+  if (vinCache.has(normalized)) return vinCache.get(normalized) ?? null;
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
   try {
     const res = await fetch(
-      `https://vpic.nhtsa.dot.gov/api/vehicles/DecodeVinValues/${encodeURIComponent(vin)}?format=json`,
+      `https://vpic.nhtsa.dot.gov/api/vehicles/DecodeVinValues/${encodeURIComponent(normalized)}?format=json`,
+      { signal: controller.signal },
     );
     if (!res.ok) return null;
     const json = (await res.json()) as { Results?: Record<string, string>[] };
     const r = json?.Results?.[0];
     if (!r) return null;
 
-    const make = r.Make?.trim();
-    const model = r.Model?.trim();
+    const make = cleanField(r.Make);
+    const model = cleanField(r.Model);
     const year = Number(r.ModelYear?.trim());
-    if (!make || !model || !year) return null;
+    const maxYear = new Date().getFullYear() + 2;
+    if (!make || !model || !Number.isInteger(year) || year < 1900 || year > maxYear) {
+      return null;
+    }
 
-    const trim = r.Series?.trim() || undefined;
+    const trim = cleanField(r.Series);
 
     const displacement = parseFloat(r.DisplacementL ?? '');
-    const cylinders = r.EngineCylinders?.trim();
+    const cylindersRaw = cleanField(r.EngineCylinders);
+    const cylinders = cylindersRaw && /^\d{1,2}$/.test(cylindersRaw) ? cylindersRaw : undefined;
     let engine: string | undefined;
-    if (!isNaN(displacement) || cylinders) {
+    if ((Number.isFinite(displacement) && displacement > 0 && displacement < 30) || cylinders) {
       const parts: string[] = [];
-      if (!isNaN(displacement)) parts.push(`${displacement.toFixed(1)}L`);
+      if (Number.isFinite(displacement) && displacement > 0 && displacement < 30) {
+        parts.push(`${displacement.toFixed(1)}L`);
+      }
       if (cylinders) parts.push(`${cylinders}-cyl`);
       engine = parts.join(' ') || undefined;
     }
 
-    // make, model, year are all confirmed non-empty/non-zero above
     const result: DecodedVin = { make, model, year, trim, engine };
-    vinCache.set(vin, result);
+    vinCache.set(normalized, result);
     return result;
   } catch {
     return null;
+  } finally {
+    clearTimeout(timer);
   }
 }

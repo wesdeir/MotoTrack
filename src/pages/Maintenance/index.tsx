@@ -1,54 +1,74 @@
-import { useState, useMemo } from 'react';
-import { Plus, Wrench, Search, X } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { Plus, Wrench, Search, X, Circle, ListChecks } from 'lucide-react';
 import ReceiptViewer from '../../components/ui/ReceiptViewer';
-import { useVehicle } from '../../hooks/useVehicle';
-import { useMaintenance } from '../../hooks/useMaintenance';
-import { useFuel } from '../../hooks/useFuel';
-import { useReminders } from '../../hooks/useReminders';
-import { calculateAvgKmPerDay } from '../../utils/fuelCalc';
+import { useGarage } from '../../context/GarageContext';
+import { useDashBridge } from '../../hooks/useDashBridge';
 import { buildLastShopMap } from '../../utils/maintenanceCalc';
-import { CATEGORY_LIST, type MaintenanceCategory, type MaintenanceRecord, type ReminderWithStatus } from '../../models';
+import {
+  CATEGORY_LIST,
+  type FuelRecord,
+  type MaintenanceCategory,
+  type MaintenanceRecord,
+  type ReminderWithStatus,
+} from '../../models';
 import PageHeader from '../../components/ui/PageHeader';
 import Card from '../../components/ui/Card';
 import EmptyState from '../../components/ui/EmptyState';
 import Button from '../../components/ui/Button';
 import MaintenanceItem from '../../components/features/MaintenanceItem';
 import ReminderCard from '../../components/features/ReminderCard';
-import ReminderSuggestion, { getDefaultInterval } from '../../components/features/ReminderSuggestion';
+import ReminderActionSheet from '../../components/features/ReminderActionSheet';
 import ReminderForm from '../../components/features/ReminderForm';
 import RecommendedRemindersModal from '../../components/features/RecommendedRemindersModal';
-import MaintenanceForm from './MaintenanceForm';
+import TireSetModal from '../../components/features/TireSetModal';
+import MaintenanceForm, { type MaintenancePrefill } from './MaintenanceForm';
+import FuelForm from '../Fuel/FuelForm';
 import TimelineView from './TimelineView';
-import { useTutorialHighlight } from '../../hooks/useTutorialHighlight';
 
 export default function MaintenancePage() {
-  const { vehicle } = useVehicle();
-  const { records, addRecord, updateRecord, deleteRecord } = useMaintenance(vehicle?.id);
-  const { records: fuel } = useFuel(vehicle?.id);
+  const {
+    vehicle,
+    maintenance: records,
+    fuel,
+    reminders,
+    addMaintenance,
+    updateMaintenance,
+    deleteMaintenance,
+    updateFuel,
+    deleteFuel,
+    addReminder,
+    updateReminder,
+    deleteReminder,
+  } = useGarage();
 
-  const avgKmPerDay = useMemo(() => calculateAvgKmPerDay(fuel), [fuel]);
-  const { reminders, addReminder, updateReminder, deleteReminder } = useReminders(
-    vehicle?.id,
-    vehicle?.currentOdometer ?? 0,
-    avgKmPerDay,
-  );
+  const { maintenanceIntent, clearMaintenanceIntent } = useDashBridge();
 
   const [formOpen, setFormOpen] = useState(false);
   const [selected, setSelected] = useState<MaintenanceRecord | null>(null);
+  const [prefill, setPrefill] = useState<MaintenancePrefill | null>(null);
+  const [editingFuel, setEditingFuel] = useState<FuelRecord | null>(null);
   const [filter, setFilter] = useState<MaintenanceCategory | 'all'>('all');
   const [tab, setTab] = useState<'log' | 'timeline' | 'reminders'>('log');
   const [viewingReceipt, setViewingReceipt] = useState<MaintenanceRecord | null>(null);
   const [search, setSearch] = useState('');
   const [reminderFormOpen, setReminderFormOpen] = useState(false);
   const [recommendedOpen, setRecommendedOpen] = useState(false);
+  const [tireModalOpen, setTireModalOpen] = useState(false);
+  const [actionReminder, setActionReminder] = useState<ReminderWithStatus | null>(null);
   const [selectedReminder, setSelectedReminder] = useState<ReminderWithStatus | null>(null);
 
-  const [pendingSuggestion, setPendingSuggestion] = useState<{
-    category: MaintenanceCategory;
-    title: string;
-    odometer: number;
-    date: Date;
-  } | null>(null);
+  useEffect(() => {
+    if (maintenanceIntent && vehicle) {
+      setSelected(null);
+      setPrefill({
+        category: maintenanceIntent.category,
+        title: maintenanceIntent.title,
+        odometer: maintenanceIntent.odometer,
+      });
+      setFormOpen(true);
+      clearMaintenanceIntent();
+    }
+  }, [maintenanceIntent, vehicle, clearMaintenanceIntent]);
 
   const searched = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -57,7 +77,10 @@ export default function MaintenancePage() {
       (r) =>
         r.title.toLowerCase().includes(q) ||
         r.shop?.toLowerCase().includes(q) ||
-        r.notes?.toLowerCase().includes(q),
+        r.notes?.toLowerCase().includes(q) ||
+        (r.parts ?? []).some(
+          (p) => p.name.toLowerCase().includes(q) || p.partNumber?.toLowerCase().includes(q),
+        ),
     );
   }, [records, search]);
 
@@ -67,32 +90,81 @@ export default function MaintenancePage() {
   );
 
   const lastShopMap = useMemo(() => buildLastShopMap(records), [records]);
-
   const usedCategories = useMemo(
     () => CATEGORY_LIST.filter((c) => records.some((r) => r.category === c.value)),
     [records],
   );
-
-  const existingReminder = useMemo(
-    () => pendingSuggestion
-      ? reminders.find((r) => r.serviceType === pendingSuggestion.category)
-      : undefined,
-    [pendingSuggestion, reminders],
+  const existingReminderTitles = useMemo(
+    () => new Set(reminders.map((r) => r.title.toLowerCase())),
+    [reminders],
   );
 
-  const hlTabs = useTutorialHighlight('maintenance-tabs');
+  const openNew = () => {
+    setSelected(null);
+    setPrefill(null);
+    setFormOpen(true);
+  };
+  const openEdit = (r: MaintenanceRecord) => {
+    setSelected(r);
+    setPrefill(null);
+    setFormOpen(true);
+  };
+  const openNewReminder = () => {
+    setSelectedReminder(null);
+    setReminderFormOpen(true);
+  };
+  const openEditReminder = (r: ReminderWithStatus) => {
+    setSelectedReminder(r);
+    setReminderFormOpen(true);
+  };
 
-  const openNew = () => { setSelected(null); setFormOpen(true); };
-  const openEdit = (r: MaintenanceRecord) => { setSelected(r); setFormOpen(true); };
-  const openNewReminder = () => { setSelectedReminder(null); setReminderFormOpen(true); };
-  const openEditReminder = (r: ReminderWithStatus) => { setSelectedReminder(r); setReminderFormOpen(true); };
+  const handleLogAndReset = (r: ReminderWithStatus) => {
+    setSelected(null);
+    setPrefill({
+      category: r.serviceType,
+      title: r.title,
+      shop: lastShopMap.get(r.serviceType),
+      odometer: vehicle?.currentOdometer,
+      resetReminderId: r.id,
+    });
+    setFormOpen(true);
+  };
+
+  const handleSetBaseline = async (r: ReminderWithStatus) => {
+    if (!vehicle) return;
+    await updateReminder(r.id, {
+      lastServiceOdometer: vehicle.currentOdometer,
+      lastServiceDate: new Date(),
+    });
+  };
+
+  const handleSave = async (
+    data: Parameters<typeof addMaintenance>[0],
+    reminderAction?: { reminderId: string; resetOdometer: number; resetDate: Date },
+  ) => {
+    if (selected) {
+      await updateMaintenance(selected.id, data);
+    } else {
+      await addMaintenance(data);
+      if (reminderAction) {
+        await updateReminder(reminderAction.reminderId, {
+          lastServiceOdometer: reminderAction.resetOdometer,
+          lastServiceDate: reminderAction.resetDate,
+        });
+      }
+    }
+    setFormOpen(false);
+    setPrefill(null);
+  };
+
+  const handleDelete = async () => {
+    if (selected) await deleteMaintenance(selected.id);
+    setFormOpen(false);
+  };
 
   const handleSaveReminder = async (data: Parameters<typeof addReminder>[0]) => {
-    if (selectedReminder) {
-      await updateReminder(selectedReminder.id, data);
-    } else {
-      await addReminder(data);
-    }
+    if (selectedReminder) await updateReminder(selectedReminder.id, data);
+    else await addReminder(data);
     setReminderFormOpen(false);
   };
 
@@ -101,82 +173,46 @@ export default function MaintenancePage() {
     setReminderFormOpen(false);
   };
 
-  const handleSave = async (data: Parameters<typeof addRecord>[0]) => {
-    if (selected) {
-      await updateRecord(selected.id, data);
-      setFormOpen(false);
-    } else {
-      await addRecord(data);
-      setFormOpen(false);
-      if (getDefaultInterval(data.category)) {
-        setPendingSuggestion({
-          category: data.category,
-          title: data.title,
-          odometer: data.odometer,
-          date: data.date,
-        });
-      }
-    }
-  };
-
-  const handleDelete = async () => {
-    if (selected) await deleteRecord(selected.id);
-    setFormOpen(false);
-  };
-
-  const handleSuggestionAccept = async () => {
-    if (!pendingSuggestion || !vehicle) return;
-    const interval = getDefaultInterval(pendingSuggestion.category)!;
-
-    if (existingReminder) {
-      await updateReminder(existingReminder.id, {
-        lastServiceOdometer: pendingSuggestion.odometer,
-        lastServiceDate: pendingSuggestion.date,
-      });
-    } else {
-      await addReminder({
-        vehicleId: vehicle.id,
-        serviceType: pendingSuggestion.category,
-        title: pendingSuggestion.title,
-        mode: interval.km > 0 ? 'km' : 'months',
-        intervalKm: interval.km > 0 ? interval.km : undefined,
-        intervalMonths: interval.km === 0 ? 12 : undefined,
-        lastServiceOdometer: pendingSuggestion.odometer,
-        lastServiceDate: pendingSuggestion.date,
-        isActive: true,
-      });
-    }
-    setPendingSuggestion(null);
-  };
-
   return (
     <div className="flex flex-col h-full overflow-hidden">
       <PageHeader
-        title="Maintenance"
-        subtitle={`${records.length} record${records.length !== 1 ? 's' : ''}`}
+        title="Service"
+        subtitle={
+          tab === 'timeline'
+            ? `${records.length + fuel.length} events (${records.length} svc · ${fuel.length} fuel)`
+            : `${records.length} service record${records.length !== 1 ? 's' : ''}`
+        }
         action={
-          <Button onClick={tab === 'reminders' ? openNewReminder : openNew} size="sm">
-            <Plus size={16} className="mr-1" />
-            Add
-          </Button>
+          <div className="flex items-center gap-2">
+            {vehicle && (
+              <Button variant="secondary" size="sm" onClick={() => setTireModalOpen(true)}>
+                <Circle size={14} className="mr-1" /> Tires
+              </Button>
+            )}
+            <Button onClick={tab === 'reminders' ? openNewReminder : openNew} size="sm">
+              <Plus size={16} className="mr-1" />
+              Add
+            </Button>
+          </div>
         }
       />
 
-      <div className={`px-4 pt-1 pb-2 flex gap-2 mx-3 rounded-2xl ${hlTabs}`}>
+      <div className="px-4 pt-2 pb-2 flex items-center gap-2 flex-shrink-0">
         {(
           [
-            { value: 'log',       label: 'Log' },
-            { value: 'timeline',  label: 'Timeline' },
+            { value: 'log', label: 'Log' },
+            { value: 'timeline', label: 'Timeline' },
             { value: 'reminders', label: `Reminders${reminders.length ? ` (${reminders.length})` : ''}` },
           ] as const
         ).map(({ value, label }) => (
           <button
             key={value}
+            type="button"
             onClick={() => setTab(value)}
-            className={`px-4 py-1.5 rounded-full text-sm font-semibold transition-colors ${
+            className={`whitespace-nowrap px-3.5 py-2 rounded-xl text-xs font-mono font-bold uppercase tracking-wide transition-colors border ${
               tab === value
-                ? 'bg-ios-blue text-white'
-                : 'bg-white/40 backdrop-blur-sm border border-white/60 dark:bg-white/[0.06] dark:border-white/[0.10] text-ios-gray dark:text-gray-400'
+                ? 'bg-ios-blue text-[#140d06] border-ios-blue'
+                : 'bg-white dark:bg-[#120e0a] border-stone-200 dark:border-[#302317] text-stone-600 dark:text-stone-400'
             }`}
           >
             {label}
@@ -187,32 +223,34 @@ export default function MaintenancePage() {
       {tab === 'timeline' ? (
         <div className="flex-1 overflow-y-auto scroll-area px-4 pb-4">
           <TimelineView
+            vehicle={vehicle}
             maintenanceRecords={records}
             fuelRecords={fuel}
             onEditMaintenance={openEdit}
+            onEditFuel={(r) => setEditingFuel(r)}
             onViewReceipt={(r) => setViewingReceipt(r)}
           />
         </div>
       ) : tab === 'log' ? (
         <>
-          {/* Search bar */}
-          <div className="px-4 pb-2">
-            <div className="relative">
+          <div className="px-4 pb-2 flex gap-2 items-center">
+            <div className="relative flex-1">
               <Search
                 size={15}
-                className="absolute left-3 top-1/2 -translate-y-1/2 text-ios-gray dark:text-gray-400 pointer-events-none"
+                className="absolute left-3 top-1/2 -translate-y-1/2 text-stone-400 pointer-events-none"
               />
               <input
                 type="search"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search services…"
-                className="w-full pl-9 pr-8 py-2.5 bg-white/40 dark:bg-white/[0.07] border border-white/60 dark:border-white/[0.10] rounded-xl text-black dark:text-white placeholder:text-gray-400 dark:placeholder:text-white/30 focus:outline-none focus:ring-2 focus:ring-ios-blue/40 focus:border-ios-blue transition-colors text-[15px]"
+                placeholder="Search services, shops, part numbers..."
+                className="w-full pl-9 pr-8 py-2 bg-white dark:bg-[#120e0a] border border-stone-200 dark:border-[#302317] rounded-xl text-stone-900 dark:text-amber-50 placeholder:text-stone-500 focus:outline-none focus:border-ios-blue text-sm"
               />
               {search && (
                 <button
+                  type="button"
                   onClick={() => setSearch('')}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-ios-gray dark:text-gray-400"
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-stone-400"
                   aria-label="Clear search"
                 >
                   <X size={15} />
@@ -221,16 +259,16 @@ export default function MaintenancePage() {
             </div>
           </div>
 
-          {/* Category filter */}
           {usedCategories.length > 1 && (
-            <div className="px-4 pb-2">
-              <div className="flex gap-2 overflow-x-auto pb-1" style={{ scrollbarWidth: 'none' }}>
+            <div className="px-4 pb-2 relative">
+              <div className="flex gap-1.5 overflow-x-auto pb-1 pr-6" style={{ scrollbarWidth: 'none' }}>
                 <button
+                  type="button"
                   onClick={() => setFilter('all')}
-                  className={`flex-shrink-0 px-3 py-1.5 rounded-full text-sm font-medium transition-colors ${
+                  className={`flex-shrink-0 px-3 py-1 rounded-lg text-xs font-mono font-bold border ${
                     filter === 'all'
-                      ? 'bg-ios-blue text-white'
-                      : 'bg-white/40 backdrop-blur-sm border border-white/60 dark:bg-white/[0.06] dark:border-white/[0.10] text-ios-gray dark:text-gray-400'
+                      ? 'bg-ios-blue text-[#140d06] border-ios-blue'
+                      : 'bg-white dark:bg-[#120e0a] border-stone-200 dark:border-[#302317] text-stone-500'
                   }`}
                 >
                   All
@@ -238,17 +276,19 @@ export default function MaintenancePage() {
                 {usedCategories.map((c) => (
                   <button
                     key={c.value}
+                    type="button"
                     onClick={() => setFilter(c.value)}
-                    className={`flex-shrink-0 px-3 py-1.5 rounded-full text-sm font-medium transition-colors ${
+                    className={`flex-shrink-0 px-3 py-1 rounded-lg text-xs font-mono font-bold border ${
                       filter === c.value
-                        ? 'bg-ios-blue text-white'
-                        : 'bg-white/40 backdrop-blur-sm border border-white/60 dark:bg-white/[0.06] dark:border-white/[0.10] text-ios-gray dark:text-gray-400'
+                        ? 'bg-ios-blue text-[#140d06] border-ios-blue'
+                        : 'bg-white dark:bg-[#120e0a] border-stone-200 dark:border-[#302317] text-stone-500'
                     }`}
                   >
                     {c.label}
                   </button>
                 ))}
               </div>
+              <div className="pointer-events-none absolute right-4 top-0 bottom-1 w-8 bg-gradient-to-l from-[#f4f2ee] dark:from-[#070605] to-transparent" />
             </div>
           )}
 
@@ -257,20 +297,17 @@ export default function MaintenancePage() {
               <EmptyState
                 icon={Wrench}
                 title={search ? 'No matching records' : 'No service records'}
-                description={
-                  search
-                    ? 'Try a different search term.'
-                    : 'Tap Add to log your first maintenance entry.'
-                }
+                description={search ? 'Try a different search term.' : 'Tap Add to log your first maintenance entry.'}
                 action={search ? undefined : { label: 'Log Service', onClick: openNew }}
               />
             ) : (
               <Card padding={false}>
-                <div className="divide-y divide-gray-100 dark:divide-white/[0.07]">
+                <div className="divide-y divide-stone-200 dark:divide-[#2a1f16]">
                   {filtered.map((r) => (
                     <MaintenanceItem
                       key={r.id}
                       record={r}
+                      vehicle={vehicle}
                       onClick={() => openEdit(r)}
                       onViewReceipt={() => setViewingReceipt(r)}
                     />
@@ -283,38 +320,50 @@ export default function MaintenancePage() {
       ) : (
         <div className="flex-1 overflow-y-auto scroll-area px-4 pb-4">
           {reminders.length === 0 ? (
-            <div className="min-h-full flex-1 flex flex-col items-center justify-center py-12 px-8 text-center">
-              <div className="w-16 h-16 rounded-full bg-white/40 dark:bg-white/[0.08] backdrop-blur-xl border border-white/60 dark:border-white/[0.10] shadow-glass dark:shadow-glass-dark flex items-center justify-center mb-4">
-                <Wrench size={28} className="text-gray-500 dark:text-white/40" />
-              </div>
-              <h3 className="text-lg font-semibold text-black dark:text-white mb-1">No reminders</h3>
-              <p className="text-sm text-ios-gray dark:text-gray-500 mb-6 max-w-xs">
-                Add reminders manually or import a recommended schedule based on your vehicle.
+            <div className="min-h-full flex flex-col items-center justify-center py-10 px-6 text-center">
+              <Wrench size={32} className="text-ios-blue mb-3" />
+              <h3 className="text-base font-bold text-stone-900 dark:text-amber-50 mb-1">No reminders</h3>
+              <p className="text-xs text-stone-500 mb-5 max-w-xs">
+                Import a recommended schedule (with km OR months intervals) or add one manually.
               </p>
               <div className="flex flex-col gap-2 w-full max-w-xs">
                 {vehicle && (
                   <Button onClick={() => setRecommendedOpen(true)} fullWidth>
-                    Add Recommended Reminders
+                    Import Recommended Schedule
                   </Button>
                 )}
                 <Button onClick={openNewReminder} variant="secondary" fullWidth>
-                  Add One Manually
+                  Add Reminder Manually
                 </Button>
               </div>
             </div>
           ) : (
-            <Card padding={false}>
-              <div className="divide-y divide-gray-100 dark:divide-white/[0.07]">
-                {reminders.map((r) => (
-                  <ReminderCard
-                    key={r.id}
-                    reminder={r}
-                    onClick={() => openEditReminder(r)}
-                    lastServiceShop={lastShopMap.get(r.serviceType)}
-                  />
-                ))}
-              </div>
-            </Card>
+            <div className="space-y-2.5">
+              {vehicle && (
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() => setRecommendedOpen(true)}
+                    className="px-3 py-1.5 rounded-xl text-xs font-mono font-bold border border-ios-blue/40 text-ios-blue bg-ios-blue/10 flex items-center gap-1.5"
+                  >
+                    <ListChecks size={14} /> Import Recommended Schedule
+                  </button>
+                </div>
+              )}
+              <Card padding={false}>
+                <div className="divide-y divide-stone-200 dark:divide-[#2a1f16]">
+                  {reminders.map((r) => (
+                    <ReminderCard
+                      key={r.id}
+                      reminder={r}
+                      units={vehicle?.units ?? 'km'}
+                      onClick={() => setActionReminder(r)}
+                      lastServiceShop={lastShopMap.get(r.serviceType)}
+                    />
+                  ))}
+                </div>
+              </Card>
+            </div>
           )}
         </div>
       )}
@@ -322,22 +371,48 @@ export default function MaintenancePage() {
       <MaintenanceForm
         isOpen={formOpen}
         record={selected}
+        vehicle={vehicle}
         vehicleId={vehicle?.id ?? ''}
         currentOdometer={vehicle?.currentOdometer ?? 0}
+        historyRecords={records}
+        reminders={reminders}
+        prefill={prefill}
         onSave={handleSave}
         onDelete={handleDelete}
-        onClose={() => setFormOpen(false)}
+        onClose={() => {
+          setFormOpen(false);
+          setPrefill(null);
+        }}
       />
 
-      {pendingSuggestion && (
-        <ReminderSuggestion
-          category={pendingSuggestion.category}
-          serviceTitle={pendingSuggestion.title}
-          existingReminder={existingReminder}
-          onAccept={handleSuggestionAccept}
-          onSkip={() => setPendingSuggestion(null)}
+      {editingFuel && (
+        <FuelForm
+          isOpen={editingFuel != null}
+          record={editingFuel}
+          vehicle={vehicle}
+          vehicleId={vehicle?.id ?? ''}
+          currentOdometer={vehicle?.currentOdometer ?? 0}
+          allRecords={fuel}
+          onSave={async (data) => {
+            await updateFuel(editingFuel.id, data);
+            setEditingFuel(null);
+          }}
+          onDelete={async () => {
+            await deleteFuel(editingFuel.id);
+            setEditingFuel(null);
+          }}
+          onClose={() => setEditingFuel(null)}
         />
       )}
+
+      <ReminderActionSheet
+        reminder={actionReminder}
+        lastShop={actionReminder ? lastShopMap.get(actionReminder.serviceType) : undefined}
+        onLogAndReset={handleLogAndReset}
+        onSetBaseline={handleSetBaseline}
+        onEditRule={openEditReminder}
+        onClose={() => setActionReminder(null)}
+      />
 
       <ReminderForm
         isOpen={reminderFormOpen}
@@ -353,10 +428,19 @@ export default function MaintenancePage() {
         <RecommendedRemindersModal
           isOpen={recommendedOpen}
           vehicle={vehicle}
+          existingTitles={existingReminderTitles}
           onAdd={async (drafts) => {
             for (const d of drafts) await addReminder(d);
           }}
           onClose={() => setRecommendedOpen(false)}
+        />
+      )}
+
+      {tireModalOpen && vehicle && (
+        <TireSetModal
+          isOpen={tireModalOpen}
+          vehicle={vehicle}
+          onClose={() => setTireModalOpen(false)}
         />
       )}
 

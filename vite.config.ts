@@ -2,13 +2,11 @@ import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import { VitePWA } from 'vite-plugin-pwa';
 
-// On GitHub Actions (CI=true) serve from the repo subdirectory; locally serve from root
 const base = process.env.CI ? '/MotoTrack/' : '/';
 
 export default defineConfig({
   base,
   define: {
-    // Injected at build time from package.json — available as __APP_VERSION__ in source
     __APP_VERSION__: JSON.stringify(process.env.npm_package_version ?? '0.0.0'),
   },
   plugins: [
@@ -19,11 +17,11 @@ export default defineConfig({
       manifest: {
         name: 'MotoTrack',
         short_name: 'MotoTrack',
-        description: 'Track car maintenance and fuel economy',
-        theme_color: '#007AFF',
-        background_color: '#F2F2F7',
+        description: 'Offline-first maintenance and fuel utility for car and phone',
+        theme_color: '#070605',
+        background_color: '#070605',
         display: 'standalone',
-        orientation: 'portrait',
+        orientation: 'any',
         scope: base,
         start_url: base,
         categories: ['utilities', 'productivity'],
@@ -41,8 +39,19 @@ export default defineConfig({
       },
       workbox: {
         globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2}'],
+        // Exclude heavy on-demand chunks from upfront install precache
+        globIgnores: ['**/jspdf*.js', '**/ocr*.js', '**/purify*.js'],
         cleanupOutdatedCaches: true,
-        runtimeCaching: [],
+        runtimeCaching: [
+          {
+            urlPattern: /\/assets\/(jspdf|ocr|purify).*\.js$/,
+            handler: 'CacheFirst',
+            options: {
+              cacheName: 'mototrack-lazy-libs',
+              expiration: { maxEntries: 10, maxAgeSeconds: 60 * 60 * 24 * 30 },
+            },
+          },
+        ],
       },
       devOptions: {
         enabled: false,

@@ -9,7 +9,20 @@ export default function Card({ children, className = '', padding = true, onClick
   return (
     <div
       role={onClick ? 'button' : undefined}
-      className={`bg-white/40 backdrop-blur-2xl border border-white/60 shadow-glass dark:bg-white/[0.06] dark:border-white/[0.12] dark:shadow-glass-dark rounded-2xl overflow-hidden ${onClick ? 'active:scale-[0.98] cursor-pointer transition-transform' : ''} ${padding ? 'p-4' : ''} ${className}`}
+      tabIndex={onClick ? 0 : undefined}
+      onKeyDown={
+        onClick
+          ? (e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                onClick();
+              }
+            }
+          : undefined
+      }
+      className={`mt-surface bg-white/85 border border-stone-200/90 shadow-glass dark:bg-[#120e0a] dark:border-[#302317] dark:shadow-glass-dark rounded-2xl overflow-hidden ${
+        onClick ? 'active:scale-[0.99] cursor-pointer transition-colors hover:border-ios-blue/50' : ''
+      } ${padding ? 'p-4' : ''} ${className}`}
       onClick={onClick}
     >
       {children}

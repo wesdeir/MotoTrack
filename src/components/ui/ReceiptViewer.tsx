@@ -1,6 +1,11 @@
 import { useEffect } from 'react';
 import { X, Share2 } from 'lucide-react';
-import { dataUrlToBlob } from '../../utils/imageUtils';
+import {
+  dataUrlToBlob,
+  isSafeImageDataUrl,
+  isSafePdfDataUrl,
+  sanitizeFileName,
+} from '../../utils/imageUtils';
 
 interface ReceiptViewerProps {
   dataUrl: string;
@@ -9,42 +14,57 @@ interface ReceiptViewerProps {
 }
 
 export default function ReceiptViewer({ dataUrl, fileName, onClose }: ReceiptViewerProps) {
-  const isPDF = dataUrl.startsWith('data:application/pdf');
+  const isPDF = isSafePdfDataUrl(dataUrl);
+  const isImage = isSafeImageDataUrl(dataUrl);
 
-  // PDF: route through share sheet / new tab immediately, then close
+  // PDF: route through share sheet / download immediately, then close.
+  // Invalid / unsupported data URLs also close immediately without rendering.
   useEffect(() => {
+    if (!isPDF && !isImage) {
+      onClose();
+      return;
+    }
     if (!isPDF) return;
-    const blob = dataUrlToBlob(dataUrl);
-    const name = fileName ?? 'receipt.pdf';
-    const file = new File([blob], name, { type: 'application/pdf' });
-    if (navigator.canShare?.({ files: [file] })) {
-      navigator.share({ files: [file], title: name }).catch(() => {});
-    } else {
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = name;
-      a.click();
-      setTimeout(() => URL.revokeObjectURL(url), 10_000);
+    try {
+      const blob = dataUrlToBlob(dataUrl);
+      const name = sanitizeFileName(fileName, 'receipt.pdf', '.pdf');
+      const file = new File([blob], name, { type: 'application/pdf' });
+      if (navigator.canShare?.({ files: [file] })) {
+        navigator.share({ files: [file], title: name }).catch(() => {});
+      } else {
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = name;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 10_000);
+      }
+    } catch {
+      // Malformed data URL — fail closed without crashing
     }
     onClose();
-  }, [isPDF, dataUrl, fileName, onClose]);
+  }, [isPDF, isImage, dataUrl, fileName, onClose]);
 
-  if (isPDF) return null;
+  if (!isImage) return null;
 
   const handleShare = async () => {
-    const blob = dataUrlToBlob(dataUrl);
-    const name = fileName ?? 'receipt.jpg';
-    const file = new File([blob], name, { type: blob.type });
-    if (navigator.canShare?.({ files: [file] })) {
-      await navigator.share({ files: [file], title: name }).catch(() => {});
-    } else {
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = name;
-      a.click();
-      URL.revokeObjectURL(url);
+    try {
+      const blob = dataUrlToBlob(dataUrl);
+      const ext = blob.type === 'image/png' ? '.png' : blob.type === 'image/webp' ? '.webp' : '.jpg';
+      const name = sanitizeFileName(fileName, `receipt${ext}`, ext);
+      const file = new File([blob], name, { type: blob.type });
+      if (navigator.canShare?.({ files: [file] })) {
+        await navigator.share({ files: [file], title: name }).catch(() => {});
+      } else {
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = name;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 10_000);
+      }
+    } catch {
+      // Malformed data URL — fail closed
     }
   };
 

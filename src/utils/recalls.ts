@@ -1,22 +1,14 @@
 import type { Vehicle } from '../models';
 
 export interface Recall {
-  /** NHTSA campaign ID — unique, used for dedupe + acknowledgement. */
   campaignNumber: string;
   manufacturer: string;
-  /** Affected system (e.g., "AIR BAGS", "BRAKES"). */
   component: string;
-  /** Plain-English description of the defect. */
   summary: string;
-  /** What can go wrong if not fixed. */
   consequence: string;
-  /** What the manufacturer will do (typically free repair). */
   remedy: string;
-  /** "Yes" = do-not-drive recall. */
   parkIt: boolean;
-  /** Fire risk — park outside until fixed. */
   parkOutside: boolean;
-  /** Date NHTSA received the recall report. */
   reportReceivedDate: string;
 }
 
@@ -49,11 +41,35 @@ function writeCache(year: number, make: string, model: string, recalls: Recall[]
     const entry: CacheEntry = { recalls, fetchedAt: Date.now() };
     localStorage.setItem(cacheKey(year, make, model), JSON.stringify(entry));
   } catch {
-    // best-effort; ignore quota errors
+    // ignore quota errors
   }
 }
 
-/** Strip trim / parenthetical info — "Civic SiR (EP3)" → "Civic". */
+/** Parse NHTSA `DD/MM/YYYY` or ISO dates into sortable timestamps. */
+export function parseRecallDate(raw: string | undefined): number {
+  if (!raw) return 0;
+  const trimmed = raw.trim();
+  const dmy = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(trimmed);
+  if (dmy) {
+    const day = Number(dmy[1]);
+    const month = Number(dmy[2]);
+    const year = Number(dmy[3]);
+    return new Date(year, month - 1, day).getTime();
+  }
+  const ts = new Date(trimmed).getTime();
+  return Number.isFinite(ts) ? ts : 0;
+}
+
+export function formatRecallDate(raw: string | undefined): string {
+  const ts = parseRecallDate(raw);
+  if (!ts) return '';
+  return new Intl.DateTimeFormat('en-CA', {
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
+  }).format(new Date(ts));
+}
+
 function firstWordModel(model: string): string {
   return model.split(/[\s(]/)[0];
 }
@@ -62,7 +78,7 @@ async function queryNhtsa(year: number, make: string, model: string): Promise<Re
   const url = `${ENDPOINT}?make=${encodeURIComponent(make)}&model=${encodeURIComponent(model)}&modelYear=${year}`;
   const res = await fetch(url);
   if (!res.ok) return [];
-  const json = await res.json() as { results?: NhtsaRaw[] };
+  const json = (await res.json()) as { results?: NhtsaRaw[] };
   return (json.results ?? []).map(normalize);
 }
 
@@ -100,19 +116,12 @@ function dedupe(recalls: Recall[]): Recall[] {
     seen.add(r.campaignNumber);
     out.push(r);
   }
-  // Most recent first — do-not-drive recalls float to the top
   return out.sort((a, b) => {
     if (a.parkIt !== b.parkIt) return a.parkIt ? -1 : 1;
-    return b.reportReceivedDate.localeCompare(a.reportReceivedDate);
+    return parseRecallDate(b.reportReceivedDate) - parseRecallDate(a.reportReceivedDate);
   });
 }
 
-/**
- * Fetch active recalls for the vehicle. Tries the full model string first
- * (works for "F-150", "Model 3") then falls back to the first word
- * ("Civic" extracted from "Civic SiR (EP3)") and merges results. Cached for
- * 7 days in localStorage keyed by year/make/model.
- */
 export async function fetchRecalls(vehicle: Vehicle): Promise<Recall[]> {
   if (!vehicle.make || !vehicle.model || !vehicle.year) return [];
 
@@ -123,9 +132,13 @@ export async function fetchRecalls(vehicle: Vehicle): Promise<Recall[]> {
     const fullModel = vehicle.model.trim();
     const firstWord = firstWordModel(fullModel);
 
-    const queries = firstWord !== fullModel
-      ? [queryNhtsa(vehicle.year, vehicle.make, fullModel), queryNhtsa(vehicle.year, vehicle.make, firstWord)]
-      : [queryNhtsa(vehicle.year, vehicle.make, fullModel)];
+    const queries =
+      firstWord !== fullModel
+        ? [
+            queryNhtsa(vehicle.year, vehicle.make, fullModel),
+            queryNhtsa(vehicle.year, vehicle.make, firstWord),
+          ]
+        : [queryNhtsa(vehicle.year, vehicle.make, fullModel)];
 
     const results = await Promise.all(queries);
     const merged = dedupe(results.flat());
@@ -136,26 +149,6 @@ export async function fetchRecalls(vehicle: Vehicle): Promise<Recall[]> {
   }
 }
 
-// --- per-recall acknowledgements -----------------------------------------
-
-function ackKey(vehicleId: string, campaignNumber: string): string {
-  return `mototrack-recall-ack:${vehicleId}:${campaignNumber}`;
-}
-
-export function isAcknowledged(vehicleId: string, campaignNumber: string): boolean {
-  try { return localStorage.getItem(ackKey(vehicleId, campaignNumber)) === '1'; }
-  catch { return false; }
-}
-
-export function acknowledgeRecall(vehicleId: string, campaignNumber: string): void {
-  try { localStorage.setItem(ackKey(vehicleId, campaignNumber), '1'); } catch { /* no-op */ }
-}
-
-export function unacknowledgeRecall(vehicleId: string, campaignNumber: string): void {
-  try { localStorage.removeItem(ackKey(vehicleId, campaignNumber)); } catch { /* no-op */ }
-}
-
-/** Public NHTSA campaign lookup URL — useful for "open in browser" buttons. */
 export function nhtsaCampaignUrl(campaignNumber: string): string {
   return `https://www.nhtsa.gov/recalls?nhtsaId=${encodeURIComponent(campaignNumber)}`;
 }

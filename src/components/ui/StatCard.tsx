@@ -18,18 +18,34 @@ const ACCENT_CLS = {
 export default function StatCard({ label, value, subValue, accent = 'blue', onClick }: StatCardProps) {
   return (
     <div
+      role={onClick ? 'button' : undefined}
+      tabIndex={onClick ? 0 : undefined}
+      onKeyDown={
+        onClick
+          ? (e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                onClick();
+              }
+            }
+          : undefined
+      }
       onClick={onClick}
-      className={`relative bg-white/40 backdrop-blur-2xl border border-white/60 shadow-glass dark:bg-white/[0.06] dark:border-white/[0.12] dark:shadow-glass-dark rounded-2xl p-4 ${onClick ? 'cursor-pointer active:opacity-75' : ''}`}
+      className={`mt-surface relative bg-white/85 border border-stone-200 dark:bg-[#120e0a] dark:border-[#302317] rounded-2xl p-3.5 ${
+        onClick ? 'cursor-pointer hover:border-ios-blue/50 active:opacity-80 transition-colors' : ''
+      }`}
     >
       {onClick && (
-        <ChevronRight size={12} className="absolute top-3.5 right-3 text-gray-300 dark:text-white/25" />
+        <ChevronRight size={13} className="absolute top-3 right-2.5 text-stone-400 dark:text-stone-600" />
       )}
-      <p className="text-[11px] font-semibold text-ios-gray dark:text-gray-400 uppercase tracking-wide mb-1">
+      <p className="text-[10px] font-mono font-bold text-stone-500 uppercase tracking-wider mb-1 pr-4 truncate">
         {label}
       </p>
-      <p className={`text-2xl font-bold leading-tight ${ACCENT_CLS[accent]}`}>{value}</p>
+      <p className={`text-xl font-mono font-bold leading-tight tabular-nums truncate ${ACCENT_CLS[accent]}`}>
+        {value}
+      </p>
       {subValue && (
-        <p className="text-xs text-ios-gray dark:text-gray-500 mt-0.5">{subValue}</p>
+        <p className="text-[11px] font-mono text-stone-500 mt-0.5 truncate">{subValue}</p>
       )}
     </div>
   );

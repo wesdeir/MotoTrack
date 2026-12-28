@@ -1,188 +1,345 @@
-import { useState } from 'react';
-import { ChevronRight, Wrench, Droplets, Bell } from 'lucide-react';
+import { useRef, useState } from 'react';
+import { Cloud, Database, Gauge, Plus, Upload, Wrench } from 'lucide-react';
 import Button from '../components/ui/Button';
+import Card from '../components/ui/Card';
+import { FormField, Input } from '../components/ui/FormField';
 import VehicleFormFields from '../components/features/VehicleFormFields';
-import { useVehicle } from '../hooks/useVehicle';
+import { useGarage } from '../context/GarageContext';
+import { useSync } from '../context/SyncContext';
 import { useVehicleForm } from '../hooks/useVehicleForm';
-import { formToVehicleData } from '../utils/vehicleForm';
+import { useDisplayMode } from '../context/DisplayModeContext';
+import { ep3QuickStartForm, formToVehicleData } from '../utils/vehicleForm';
+import { getEp3K20Schedule } from '../utils/recommendedSchedule';
+import { db } from '../db/database';
+import { parseAndValidateBackup } from '../utils/backupValidation';
 
 interface Props {
   onDone: () => void;
-  onStartTutorial: () => void;
 }
 
-const FEATURES = [
-  { icon: Wrench,   color: 'text-ios-blue',   bg: 'bg-blue-50 dark:bg-ios-blue/10',    title: 'Service Tracking', desc: 'Log every oil change, repair, and inspection with receipts.' },
-  { icon: Bell,     color: 'text-ios-orange',  bg: 'bg-orange-50 dark:bg-ios-orange/10', title: 'Smart Reminders',  desc: 'Get notified when service is due by mileage or time.' },
-  { icon: Droplets, color: 'text-ios-green',   bg: 'bg-green-50 dark:bg-ios-green/10',   title: 'Fuel Economy',     desc: 'Track every fill-up and watch your L/100 km trend.' },
-];
+type Step = 'menu' | 'ep3' | 'custom' | 'sync';
 
-const TOTAL_CARDS = 4;
+export default function Onboarding({ onDone }: Props) {
+  const { addVehicle, addReminder } = useGarage();
+  const { configureSync } = useSync();
+  const { isCarMode } = useDisplayMode();
+  const {
+    form,
+    errors,
+    setField,
+    validate,
+    decoding,
+    handleDecodeVin,
+    lookingUpTank,
+    handleLookupTankSize,
+  } = useVehicleForm();
 
-export default function Onboarding({ onDone, onStartTutorial }: Props) {
-  const { addVehicle } = useVehicle();
-  const { form, errors, setField, validate, decoding, handleDecodeVin, lookingUpTank, handleLookupTankSize } = useVehicleForm();
-  const [card, setCard] = useState(0);
-  const [loading, setLoading] = useState(false);
-  const [saving, setSaving] = useState(false);
+  const [step, setStep] = useState<Step>('menu');
+  const [ep3Odo, setEp3Odo] = useState('314000');
+  const [ep3LoadReminders, setEp3LoadReminders] = useState(true);
+  const [syncUrl, setSyncUrl] = useState('');
+  const [syncKey, setSyncKey] = useState('');
+  const [syncErr, setSyncErr] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [importErr, setImportErr] = useState<string | null>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
+
+  const handleEp3QuickSetup = async () => {
+    const odo = Number(ep3Odo);
+    if (!Number.isFinite(odo) || odo < 0) return;
+    setBusy(true);
+    try {
+      const vid = await addVehicle(formToVehicleData(ep3QuickStartForm(Math.round(odo))));
+      if (ep3LoadReminders) {
+        for (const r of getEp3K20Schedule()) {
+          await addReminder({
+            vehicleId: vid,
+            serviceType: r.serviceType,
+            title: r.title,
+            mode: r.mode,
+            intervalKm: r.intervalKm,
+            intervalMonths: r.intervalMonths,
+            isActive: true,
+            notes: r.notes,
+          });
+        }
+      }
+      onDone();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleSaveCustom = async () => {
+    const errs = validate();
+    if (Object.keys(errs).length > 0) return;
+    setBusy(true);
+    try {
+      await addVehicle(formToVehicleData(form));
+      onDone();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleConnectSync = async () => {
+    if (!syncUrl.trim() || !syncKey.trim()) {
+      setSyncErr('Enter both Sync URL and Sync Key.');
+      return;
+    }
+    setBusy(true);
+    setSyncErr(null);
+    try {
+      const ok = await configureSync(syncUrl, syncKey);
+      if (ok) {
+        onDone();
+      } else {
+        setSyncErr('Could not connect — check URL and Sync Key.');
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleImport = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setImportErr(null);
+    setBusy(true);
+    try {
+      const parsed = await parseAndValidateBackup(file);
+      if (!parsed.vehicles.length) {
+        setImportErr('Backup contains no vehicles.');
+        return;
+      }
+      await db.transaction(
+        'rw',
+        [
+          db.vehicles,
+          db.maintenanceRecords,
+          db.fuelRecords,
+          db.reminders,
+          db.documents,
+          db.tireSets,
+          db.recallAcks,
+        ],
+        async () => {
+          if (parsed.vehicles?.length) await db.vehicles.bulkPut(parsed.vehicles);
+          if (parsed.maintenanceRecords?.length) await db.maintenanceRecords.bulkPut(parsed.maintenanceRecords);
+          if (parsed.fuelRecords?.length) await db.fuelRecords.bulkPut(parsed.fuelRecords);
+          if (parsed.reminders?.length) await db.reminders.bulkPut(parsed.reminders);
+          if (parsed.documents?.length) await db.documents.bulkPut(parsed.documents);
+          if (parsed.tireSets?.length) await db.tireSets.bulkPut(parsed.tireSets);
+          if (parsed.recallAcks?.length) await db.recallAcks.bulkPut(parsed.recallAcks);
+        },
+      );
+      onDone();
+    } catch {
+      setImportErr('Invalid backup JSON file.');
+    } finally {
+      setBusy(false);
+      e.target.value = '';
+    }
+  };
 
   const handleDemo = async () => {
-    setLoading(true);
+    setBusy(true);
     try {
       const { clearAndReseed } = await import('../db/seed');
       await clearAndReseed();
-      onStartTutorial();
+      onDone();
     } finally {
-      setLoading(false);
+      setBusy(false);
     }
   };
-
-  const onDecodeVin = async () => {
-    const decoded = await handleDecodeVin();
-    // Silent on failure in onboarding — fields stay empty for manual entry
-    if (!decoded) { /* no toast in onboarding */ }
-  };
-
-  const handleSaveVehicle = async () => {
-    const errs = validate();
-    if (Object.keys(errs).length > 0) return;
-    setSaving(true);
-    try {
-      await addVehicle(formToVehicleData(form));
-      onStartTutorial();
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  // Dot count: cards 0-2 always show; card 3 dot appears only once user advances there
-  const visibleDots = card >= 3 ? TOTAL_CARDS : 3;
 
   return (
-    <div
-      className="fixed inset-0 flex flex-col"
-      style={{
-        background: 'linear-gradient(135deg, var(--blob-light-1, #e0f2fe) 0%, var(--blob-light-2, #f3e8ff) 100%)',
-      }}
-    >
-      <div className="flex-1 flex flex-col justify-center px-6 py-8 overflow-y-auto">
-        {card === 0 && (
-          <div className="text-center animate-fade-in">
-            <div className="text-7xl mb-6">🏁</div>
-            <h1 className="text-4xl font-bold text-black dark:text-white mb-3">MotoTrack</h1>
-            <p className="text-lg text-ios-gray dark:text-gray-400 leading-relaxed">
-              Your car&apos;s complete service history, always in your pocket.
+    <div className="fixed inset-0 bg-[#070605] text-amber-50 overflow-y-auto scroll-area">
+      <div
+        className={`min-h-full flex flex-col justify-center mx-auto ${
+          isCarMode ? 'max-w-[740px] px-4 py-3' : 'max-w-md px-5 py-8'
+        }`}
+      >
+        <div className={isCarMode ? 'mb-3 flex items-center gap-3' : 'text-center mb-6'}>
+          <div className="w-11 h-11 rounded-2xl bg-[#21150b] border border-s2k-amber/60 flex items-center justify-center flex-shrink-0 mx-auto">
+            <Gauge size={22} className="text-s2k-amber" />
+          </div>
+          <div className={isCarMode ? 'flex-1 min-w-0' : 'mt-3'}>
+            <h1 className="text-2xl font-mono font-bold tracking-wider text-s2k-bright leading-none">
+              MOTOTRACK
+            </h1>
+            <p className="text-xs font-mono text-stone-400 mt-1">
+              Offline-first maintenance &amp; fuel utility · Syncs Car &amp; Phone
             </p>
           </div>
-        )}
+        </div>
 
-        {card === 1 && (
-          <div className="animate-fade-in">
-            <h2 className="text-2xl font-bold text-black dark:text-white mb-6 text-center">Everything in one place</h2>
-            <div className="space-y-4">
-              {FEATURES.map((f) => (
-                <div
-                  key={f.title}
-                  className="flex items-start gap-4 p-4 bg-white/60 dark:bg-white/[0.07] backdrop-blur-sm border border-white/70 dark:border-white/[0.10] rounded-2xl"
-                >
-                  <div className={`w-10 h-10 rounded-xl ${f.bg} flex items-center justify-center flex-shrink-0`}>
-                    <f.icon size={20} className={f.color} />
-                  </div>
-                  <div>
-                    <p className="text-[15px] font-semibold text-black dark:text-white">{f.title}</p>
-                    <p className="text-sm text-ios-gray dark:text-gray-400 mt-0.5">{f.desc}</p>
-                  </div>
+        {step === 'menu' && (
+          <div className={isCarMode ? 'grid grid-cols-2 gap-2.5' : 'space-y-2.5'}>
+            <button
+              type="button"
+              onClick={() => setStep('ep3')}
+              className="w-full text-left p-4 rounded-2xl bg-[#24160a] border border-s2k-amber/70 active:opacity-85 transition-opacity"
+            >
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-s2k-amber text-[#140d06] flex items-center justify-center flex-shrink-0">
+                  <Wrench size={20} />
                 </div>
-              ))}
-            </div>
-          </div>
-        )}
-
-        {card === 2 && (
-          <div className="text-center animate-fade-in">
-            <div className="text-7xl mb-6">🚗</div>
-            <h2 className="text-2xl font-bold text-black dark:text-white mb-3">Ready to go</h2>
-            <p className="text-base text-ios-gray dark:text-gray-400 leading-relaxed mb-8">
-              Set up your vehicle, or explore the app with demo data first.
-            </p>
-            <div className="space-y-3">
-              <Button onClick={() => setCard(3)} fullWidth size="lg">
-                Add My Vehicle
-              </Button>
-              <Button onClick={handleDemo} variant="secondary" fullWidth size="lg" loading={loading}>
-                Explore Demo
-              </Button>
-            </div>
-          </div>
-        )}
-
-        {card === 3 && (
-          <div className="animate-fade-in max-w-md mx-auto w-full">
-            <h2 className="text-2xl font-bold text-black dark:text-white mb-1 text-center">Tell us about your vehicle</h2>
-            <p className="text-sm text-ios-gray dark:text-gray-400 text-center mb-5">
-              You can always update these details later in Settings.
-            </p>
-
-            <div className="space-y-3">
-              <VehicleFormFields
-                form={form}
-                errors={errors}
-                setField={setField}
-                decoding={decoding}
-                onDecodeVin={onDecodeVin}
-                lookingUpTank={lookingUpTank}
-                onLookupTankSize={handleLookupTankSize}
-              />
-
-              <div className="pt-2 space-y-2">
-                <Button onClick={handleSaveVehicle} fullWidth size="lg" loading={saving}>
-                  Get Started
-                </Button>
-                <button
-                  onClick={onDone}
-                  className="w-full text-center text-ios-gray dark:text-gray-400 text-sm py-2"
-                >
-                  Skip setup
-                </button>
+                <div className="min-w-0">
+                  <p className="text-sm font-bold text-amber-100">Quick Setup: 2002 Civic SiR</p>
+                  <p className="text-[11px] font-mono text-amber-300/80 mt-0.5">
+                    EP3 · K20A3 · 50L · 314,000 km
+                  </p>
+                </div>
               </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setStep('sync')}
+              className="w-full text-left p-4 rounded-2xl bg-[#120e0a] border border-[#302317] hover:border-s2k-amber/50 active:opacity-85"
+            >
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-[#1a140f] border border-[#3a2b1d] flex items-center justify-center flex-shrink-0">
+                  <Cloud size={20} className="text-s2k-amber" />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-sm font-bold text-amber-50">Connect Cloud Sync</p>
+                  <p className="text-[11px] font-mono text-stone-400 mt-0.5">
+                    Pull data from Phone or Car AI Box
+                  </p>
+                </div>
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => fileRef.current?.click()}
+              className="w-full text-left p-4 rounded-2xl bg-[#120e0a] border border-[#302317] hover:border-s2k-amber/50 active:opacity-85"
+            >
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-[#1a140f] border border-[#3a2b1d] flex items-center justify-center flex-shrink-0">
+                  <Upload size={20} className="text-emerald-400" />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-sm font-bold text-amber-50">Import Backup JSON</p>
+                  <p className="text-[11px] font-mono text-stone-400 mt-0.5">
+                    Restore an existing MotoTrack file
+                  </p>
+                </div>
+              </div>
+            </button>
+
+            <div className="grid grid-cols-2 gap-2.5">
+              <Button variant="secondary" fullWidth onClick={() => setStep('custom')}>
+                <Plus size={16} className="mr-1.5" /> Custom Vehicle
+              </Button>
+              <Button variant="secondary" fullWidth onClick={handleDemo} loading={busy}>
+                <Database size={15} className="mr-1.5" /> Demo Data
+              </Button>
             </div>
+
+            {importErr && (
+              <p className="text-xs text-ios-red font-mono text-center">{importErr}</p>
+            )}
+            <input ref={fileRef} type="file" accept=".json" className="hidden" onChange={handleImport} />
           </div>
+        )}
+
+        {step === 'ep3' && (
+          <Card className="space-y-4">
+            <div>
+              <p className="text-sm font-mono font-bold text-s2k-bright">
+                2002 Honda Civic SiR (EP3)
+              </p>
+              <p className="text-xs font-mono text-stone-400 mt-0.5">
+                K20A3 2.0L · 50 L tank · km / L / CAD
+              </p>
+            </div>
+            <FormField label="Current Odometer (km)" required>
+              <Input
+                type="number"
+                value={ep3Odo}
+                onChange={(e) => setEp3Odo(e.target.value)}
+                min={0}
+              />
+            </FormField>
+            <label className="flex items-start gap-2.5 cursor-pointer text-xs text-stone-300">
+              <input
+                type="checkbox"
+                checked={ep3LoadReminders}
+                onChange={(e) => setEp3LoadReminders(e.target.checked)}
+                className="mt-0.5 accent-[#ff9d1c] w-4 h-4"
+              />
+              <span>
+                Pre-load K20A3 service reminders (Oil 6,000 km / 6 mo, MTF 40k, Valve Clearance 80k, Brake Fluid 24 mo, Coolant, Plugs, Filters, Tires)
+              </span>
+            </label>
+            <div className="flex gap-2">
+              <Button variant="secondary" onClick={() => setStep('menu')}>
+                Back
+              </Button>
+              <Button fullWidth loading={busy} onClick={handleEp3QuickSetup}>
+                Create Civic SiR
+              </Button>
+            </div>
+          </Card>
+        )}
+
+        {step === 'sync' && (
+          <Card className="space-y-3">
+            <p className="text-sm font-mono font-bold text-s2k-bright">Connect Cloudflare Sync</p>
+            <FormField label="Sync Worker URL" required>
+              <Input
+                type="url"
+                value={syncUrl}
+                onChange={(e) => setSyncUrl(e.target.value)}
+                placeholder="https://mototrack-sync.yourname.workers.dev"
+              />
+            </FormField>
+            <FormField label="Sync Key" required>
+              <Input
+                type="password"
+                value={syncKey}
+                onChange={(e) => setSyncKey(e.target.value)}
+                placeholder="Paste your Sync Key"
+              />
+            </FormField>
+            {syncErr && <p className="text-xs font-mono text-ios-red">{syncErr}</p>}
+            <div className="flex gap-2 pt-1">
+              <Button variant="secondary" onClick={() => setStep('menu')}>
+                Back
+              </Button>
+              <Button fullWidth loading={busy} onClick={handleConnectSync}>
+                Connect &amp; Pull Data
+              </Button>
+            </div>
+          </Card>
+        )}
+
+        {step === 'custom' && (
+          <Card className="space-y-3">
+            <p className="text-sm font-mono font-bold text-s2k-bright">Add Custom Vehicle</p>
+            <VehicleFormFields
+              form={form}
+              errors={errors}
+              setField={setField}
+              decoding={decoding}
+              onDecodeVin={handleDecodeVin}
+              lookingUpTank={lookingUpTank}
+              onLookupTankSize={handleLookupTankSize}
+            />
+            <div className="flex gap-2 pt-2">
+              <Button variant="secondary" onClick={() => setStep('menu')}>
+                Back
+              </Button>
+              <Button fullWidth loading={busy} onClick={handleSaveCustom}>
+                Save Vehicle
+              </Button>
+            </div>
+          </Card>
         )}
       </div>
-
-      {card < 3 && (
-        <div className="px-6 pb-8 flex items-center justify-between" style={{ paddingBottom: 'calc(2rem + env(safe-area-inset-bottom, 0px))' }}>
-          <div className="flex gap-2">
-            {Array.from({ length: visibleDots }).map((_, i) => (
-              <button
-                key={i}
-                onClick={() => setCard(i)}
-                className={`rounded-full transition-all ${
-                  card === i
-                    ? 'w-6 h-2 bg-ios-blue'
-                    : 'w-2 h-2 bg-gray-300 dark:bg-white/30'
-                }`}
-              />
-            ))}
-          </div>
-
-          {card < 2 ? (
-            <button
-              onClick={() => setCard(card + 1)}
-              className="flex items-center gap-1 text-ios-blue font-semibold text-[15px]"
-            >
-              Next <ChevronRight size={18} />
-            </button>
-          ) : (
-            <button
-              onClick={onDone}
-              className="text-ios-gray dark:text-gray-400 text-sm"
-            >
-              Skip
-            </button>
-          )}
-        </div>
-      )}
     </div>
   );
 }
